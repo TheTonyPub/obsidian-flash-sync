@@ -31,6 +31,7 @@
 
 - [x] 5.2 Visible swatches on mobile, 16 colors with a saved random default, names always shown over cursors. Done when: settings tests and a browser check pass.
 - [x] 5.3 `live/offline-conflict.ts`: overlapping offline typing returns the note to the server text and saves the member's version as a local highlighted note with a notice. Done when: unit and simulation tests cover conflict and clean merge.
+- [x] 5.4 Cursors survive renaming an open note (the binding follows the fileId; renames of live notes are marked live), and cursors work in Live Preview tables (typing in a cell reports its position; a remote member's cell is outlined with their name). Done when: unit tests and a browser check pass.
 
 ## 6. Owner acceptance (deferrable)
 

@@ -39,6 +39,8 @@ export class LiveEditors {
   private chain: Promise<void> = Promise.resolve();
   private again = false;
   private running = false;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private retries = 0;
 
   constructor(private readonly options: LiveEditorsOptions) {}
 
@@ -63,6 +65,9 @@ export class LiveEditors {
   }
 
   async dispose(): Promise<void> {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.retries = Number.POSITIVE_INFINITY;
     await this.chain.catch(() => {});
     for (const view of [...this.bound.keys()]) await this.unbind(view);
     this.options.onPresence([]);
@@ -76,14 +81,18 @@ export class LiveEditors {
       if (source?.connected && editor.path.endsWith(".md") && source.ownsPath(editor.path)) wanted.set(editor.view, editor.path);
     }
     for (const [view, entry] of [...this.bound]) {
-      if (wanted.get(view) !== entry.path || entry.generation !== source?.liveGeneration || !entry.binding.active) await this.unbind(view);
+      const path = wanted.get(view);
+      if (path !== undefined && path !== entry.path && entry.generation === source?.liveGeneration && entry.binding.active &&
+        await this.followRename(source, view, entry, path)) continue;
+      if (path !== entry.path || entry.generation !== source?.liveGeneration || !entry.binding.active) await this.unbind(view);
     }
+    let missing = false;
     for (const [view, path] of wanted) {
       if (this.bound.has(view) || !source) continue;
       const startText = view.state.doc.toString();
       const generation = source.liveGeneration;
       const handle = await source.openLive(path, startText);
-      if (!handle) continue;
+      if (!handle) { missing = true; continue; }
       const stillShown = this.options.editors().some((editor) => editor.view === view && editor.path === path);
       if (!stillShown || this.bound.has(view) || source.liveGeneration !== generation) { await handle.release(); continue; }
       const binding = LiveEditorBinding.bind(view, handle, startText);
@@ -91,6 +100,34 @@ export class LiveEditors {
       this.bound.set(view, { path, generation, binding, stopPresence });
     }
     this.publishPresence();
+    this.scheduleRetry(missing);
+  }
+
+  /** The same note under a new name keeps its binding, cursors and undo history. */
+  private async followRename(source: LiveSource, view: BindableView, entry: Bound, path: string): Promise<boolean> {
+    let handle: LiveHandle | undefined;
+    // The file engine records the new name just after the editor shows it; give it a moment.
+    for (let attempt = 0; attempt < 10 && !handle; attempt++) {
+      handle = await source.openLive(path, view.state.doc.toString());
+      if (!handle) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!handle) return false;
+    const same = handle.doc === entry.binding.handle.doc;
+    await handle.release();
+    if (same) entry.path = path;
+    return same;
+  }
+
+  /**
+   * A note that cannot go live yet (just renamed, or edits still uploading) is retried a
+   * few times with growing delays; any workspace or sync event also retries it.
+   */
+  private scheduleRetry(missing: boolean): void {
+    if (!missing) { this.retries = 0; return; }
+    if (this.retryTimer || this.retries >= 8) return;
+    const delay = Math.min(500 * 2 ** this.retries, 15_000);
+    this.retries++;
+    this.retryTimer = setTimeout(() => { this.retryTimer = undefined; void this.refresh(); }, delay);
   }
 
   private async unbind(view: BindableView): Promise<void> {

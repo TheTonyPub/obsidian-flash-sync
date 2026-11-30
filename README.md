@@ -111,6 +111,8 @@ How it behaves:
 When several members have the same Markdown note open, their typing merges as they type, like in an online document editor. Each editor shows the other members' cursors and selections in their colors, with the display name always shown above each cursor, and the status bar lists who else has the note open. Nobody gets a conflict copy for typing at the same time.
 
 - Undo reverts only your own typing.
+- Renaming or moving an open note within the folder keeps live editing and cursors.
+- In tables shown in Live Preview, the cell another member is typing in is outlined in their color with their name.
 - A member who closes the note or goes offline disappears from the others within 30 seconds. Cursors and presence are sent live and never stored.
 - If you keep typing offline, your changes are kept on this device and merge when you reconnect. If someone else changed the same words in the meantime, the note switches to the version from the server, and your offline version is saved on this device in the `Flash Sync Conflict Reviews` folder with your additions ==highlighted== and removals ~~struck through~~. A notice links to it.
 - When typing pauses, the merged text is saved as an ordinary Markdown file in the shared vault. Members who don't have the note open, older plugin versions and backups get that file as usual.

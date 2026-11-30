@@ -1067,3 +1067,29 @@ body.is-mobile .modal.flash-sync-sheet {
 .flash-sync-presence-more {
   color: var(--text-muted);
 }
+
+/* Live editing: a remote member's cell in a Live Preview table, where CodeMirror cannot draw cursors. */
+.flash-sync-remote-cell {
+  position: relative;
+  outline: 2px solid var(--flash-sync-peer);
+  outline-offset: -2px;
+}
+
+.flash-sync-remote-cell::after {
+  content: attr(data-flash-sync-peer);
+  position: absolute;
+  top: -1.4em;
+  left: 0;
+  z-index: 101;
+  padding: 0 var(--size-4-1);
+  border-radius: var(--radius-s);
+  background-color: var(--flash-sync-peer);
+  color: #fff;
+  text-shadow: 0 0 2px rgb(0 0 0 / 50%);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}

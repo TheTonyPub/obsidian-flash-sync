@@ -2,6 +2,7 @@ import { Compartment, EditorState, Transaction, type Extension, type Transaction
 import { yCollab } from "y-codemirror.next";
 import * as Y from "yjs";
 import type { LiveHandle } from "./live-collaboration.js";
+import { tableCursors } from "./table-cursors.js";
 import { applyTextChange, textEdits } from "./text-diff.js";
 
 /** One compartment per editor state; empty until a shared note is bound. */
@@ -44,6 +45,7 @@ export class LiveEditorBinding {
     }
     view.dispatch({ effects: liveCompartment.reconfigure([
       yCollab(handle.doc.text, handle.presence.awareness, { undoManager: binding.undoManager }),
+      tableCursors(handle),
       EditorState.transactionExtender.of((transaction) =>
         transaction.docChanged && handle.doc.applyingRemote ? { annotations: Transaction.addToHistory.of(false) } : null),
     ]) });

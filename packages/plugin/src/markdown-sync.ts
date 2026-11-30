@@ -90,9 +90,10 @@ export class MarkdownSyncEngine {
 
   constructor(private readonly options: MarkdownSyncOptions) {}
 
-  private origin(operationId: string): RemoteFileRecord["origin"] {
+  private origin(operationId: string, live = false): RemoteFileRecord["origin"] {
     const origin: RemoteFileRecord["origin"] = { deviceId: this.options.deviceId, operationId, clientTime: Date.now() };
     if (this.options.member) origin.member = this.options.member;
+    if (live) origin.live = true;
     return origin;
   }
 
@@ -243,6 +244,8 @@ export class MarkdownSyncEngine {
     const pathEntries = (await store.files()).filter((item) => item.fileId !== indexed.fileId && item.path === to);
     const releasedFileId = !await vault.read(from) && pathEntries.length === 1 ? pathEntries[0].fileId : undefined;
     const operation: OutboxOperation = { operationId: crypto.randomUUID(), fileId: indexed.fileId, type: "rename", path: to,
+      // A live note's disk text may lag its live doc; mark the rename so live clients keep their text.
+      live: this.isLive(from) || this.isLive(to) || undefined,
       basePath: from, localHash: sha256Hex(bytes), content, bytes: content === undefined ? bytes : undefined,
       kind: content === undefined ? "blob" : "text", baseContent: indexed.baseContent,
       baseHash: indexed.remoteHash, baseRevision: indexed.remoteRevision, retryCount: 0, createdAt: Date.now() };
@@ -1085,7 +1088,7 @@ export class MarkdownSyncEngine {
       const bytes = content === undefined ? undefined : new TextEncoder().encode(content);
       const record: RemoteFileRecord = { ...remote, path, content,
         contentHash: bytes ? sha256Hex(bytes) : remote.contentHash, size: bytes?.length ?? remote.size,
-        origin: this.origin(operation.operationId),
+        origin: this.origin(operation.operationId, operation.live === true),
         basedOnRevision: current.revision };
       try {
         await this.reservePath(operation.fileId, operation.operationId, path);

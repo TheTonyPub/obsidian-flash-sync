@@ -25,6 +25,8 @@ export interface OutboxOperation {
   baseHash?: string;
   basePath?: string;
   predecessorOperationId?: string;
+  /** Rename of a note open for live editing; its record is marked live so live clients keep their text. */
+  live?: boolean;
   retryCount: number;
   lastError?: string;
   nextAttemptAt?: number;

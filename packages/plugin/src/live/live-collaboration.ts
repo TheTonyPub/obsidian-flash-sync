@@ -56,9 +56,11 @@ export class LiveCollaboration {
   async open(path: string, editorText: string): Promise<LiveHandle | undefined> {
     if (this.closed) return undefined;
     const entry = await this.options.store.getFileByPath(path);
-    // Unsynced file edits publish first; the note goes live once the file engine is caught up.
-    if (!entry || entry.deleted || entry.kind === "blob" || entry.state !== "synced") return undefined;
+    if (!entry || entry.deleted || entry.kind === "blob") return undefined;
     let session = this.sessions.get(entry.fileId);
+    // Unsynced file edits publish first; a note goes live once the file engine is caught up.
+    // A note that is already live stays live, for example while its rename uploads.
+    if (!session && entry.state !== "synced") return undefined;
     if (!session) {
       const created: Session = { fileId: entry.fileId, path, refs: 0, ready: Promise.resolve(),
         doc: undefined as unknown as LiveDoc, presence: undefined as unknown as LivePresence };
