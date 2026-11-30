@@ -9,7 +9,11 @@ export interface TransferConfig {
   s3AccessKeyId: string;
   s3SecretKey: string;
   inlineLimit: number;
+  /** Shared-vault member name. A payload with a member configures the shared folder, not the personal vault. */
+  member?: string;
 }
+
+export const MEMBER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -59,6 +63,7 @@ function validate(value: unknown): TransferConfig {
   if (!(data.server as string).startsWith("wss://")) throw new Error("WSS endpoint required");
   if (data.s3Endpoint && !(data.s3Endpoint as string).startsWith("https://")) throw new Error("S3 HTTPS endpoint required");
   if (!Number.isSafeInteger(data.inlineLimit) || (data.inlineLimit as number) <= 0) throw new Error("Invalid inline limit");
+  if (data.member !== undefined && (typeof data.member !== "string" || !MEMBER_PATTERN.test(data.member))) throw new Error("Invalid member");
   return data as unknown as TransferConfig;
 }
 

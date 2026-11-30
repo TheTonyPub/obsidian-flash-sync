@@ -39,7 +39,7 @@ describe("fos credential lifecycle", () => {
     expect(config).not.toContain("bcrypt:");
     expect(config).toContain('$KV.OBS_notes_FILES.>');
     expect(config).toContain('$JS.API.STREAM.INFO.KV_OBS_notes_FILES');
-    expect(config).toContain('subscribe: { allow: ["_INBOX.>", "$KV.OBS_notes_FILES.>"] }');
+    expect(config).toContain('subscribe: { allow: ["_INBOX.>", "$KV.OBS_notes_FILES.>", "fos.live.notes.>"] }');
   });
 
   it("discloses secrets once through an interactive writer", async () => {

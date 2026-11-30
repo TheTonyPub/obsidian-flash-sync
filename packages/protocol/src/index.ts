@@ -6,7 +6,11 @@ export interface RecordOrigin {
   deviceId: string;
   operationId: string;
   clientTime: number;
+  /** Shared-vault member who published the record; display-only attribution. */
+  member?: string;
 }
+
+export const MEMBER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 export interface BlobReference {
   algorithm: "sha256";
@@ -136,6 +140,7 @@ export function validateRecord(value: unknown): RemoteFileRecord {
   id(origin.deviceId, "deviceId");
   id(origin.operationId, "operationId");
   if (typeof origin.clientTime !== "number" || !Number.isFinite(origin.clientTime)) throw new Error("Invalid clientTime");
+  if (origin.member !== undefined && (typeof origin.member !== "string" || !MEMBER_NAME_PATTERN.test(origin.member))) throw new Error("Invalid member");
   if (record.basedOnRevision !== undefined) size(record.basedOnRevision, "basedOnRevision");
   if (record.deletion !== undefined) object(record.deletion);
 

@@ -1,4 +1,5 @@
 import { runComposeAdminWorker, type ComposeAdminRuntime, type ComposeWorkerRequest } from "./compose-admin.js";
+import { parseVaultUsername } from "./vault-users.js";
 import { vaultBucketName, type AdministratorCredentials, type VaultAdminAdapter } from "./vault-admin.js";
 import type { VaultCredentials, VaultVerificationAdapter } from "./vault-verify.js";
 
@@ -46,7 +47,7 @@ export function createComposeVaultVerificationAdapter(runtime: ComposeAdminRunti
   let verified = false;
   let crossBucket: "not-tested" | "denied" | undefined;
   const execute = () => runComposeAdminWorker(runtime, "flash-osidian-sync", workerPath,
-    { action: "verify", username: credentials.username, password: credentials.password, vaultId: credentials.username.slice("fos-vault-".length), crossVaultId });
+    { action: "verify", username: credentials.username, password: credentials.password, vaultId: parseVaultUsername(credentials.username)?.vaultId, crossVaultId });
   return {
     authenticate: async (candidate) => {
       if (candidate.username !== credentials.username || candidate.password !== credentials.password) return false;

@@ -22,7 +22,7 @@ import type { AdministratorCredentials, VaultAdminAdapter } from "./vault-admin.
 import { verifyVault, type VaultCredentials, type VaultVerificationAdapter } from "./vault-verify.js";
 import { applyFirewallOption, applyServiceIdentity, planHostOptions, type HostOptionsAdapter } from "./host-options.js";
 import { renderBackupTimer } from "./backup.js";
-import type { ManagedAuthorization, VaultUserAdapter } from "./vault-users.js";
+import { parseVaultUsername, type ManagedAuthorization, type ManagedVaultUser, type VaultUserAdapter } from "./vault-users.js";
 import type { LifecycleAdapter } from "./lifecycle.js";
 import type { UpgradeAdapter, UpgradeSnapshot, UpgradeTarget } from "./upgrade.js";
 
@@ -236,15 +236,18 @@ export function createSecretOutputAdapter(runtime: BootstrapRuntime): SecretOutp
 const authorizationBlock = /# fos-managed-authorization:start\n([\s\S]*?)# fos-managed-authorization:end\n?/;
 const userDeclaration = /\{ user: "([^"]+)", password: "([^"]+)"/g;
 
-function parseManagedAuthorization(config: string): ManagedAuthorization {
+export function parseManagedAuthorization(config: string): ManagedAuthorization {
   const block = authorizationBlock.exec(config)?.[1];
   if (!block) throw new Error("MANAGED_AUTHORIZATION_NOT_FOUND");
   const entries = [...block.matchAll(userDeclaration)];
   const admin = entries.find((entry) => entry[1] === "fos-admin");
   if (!admin) throw new Error("MANAGED_ADMINISTRATOR_NOT_FOUND");
-  return { administrator: { username: "fos-admin", passwordHash: admin[2]! }, users: entries
-    .filter((entry) => entry[1]!.startsWith("fos-vault-"))
-    .map((entry) => ({ vaultId: entry[1]!.slice("fos-vault-".length), username: entry[1]!, passwordHash: entry[2]! })) };
+  const users: ManagedVaultUser[] = [];
+  for (const entry of entries) {
+    const parsed = parseVaultUsername(entry[1]!);
+    if (parsed) users.push({ ...parsed, username: entry[1]!, passwordHash: entry[2]! });
+  }
+  return { administrator: { username: "fos-admin", passwordHash: admin[2]! }, users };
 }
 
 function replaceManagedAuthorization(config: string, authorization: string): string {

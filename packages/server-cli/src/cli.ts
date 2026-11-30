@@ -1,6 +1,6 @@
 import { commitOwnedState, prepareOwnedState, readOwnedStatus, type OwnedStateAdapter, type OwnedStatus, type StateReconciliation } from "./state.js";
 import { createCredentialHandoff, generateBootstrapCredentials, type BootstrapCredentials, type SecretOutputAdapter } from "./credentials.js";
-import { addVaultUser, inspectVaultUser, revokeVaultUser, rotateVaultUser, type VaultUserAdapter } from "./vault-users.js";
+import { addVaultUser, inspectVaultUser, revokeVaultUser, rotateVaultUser, validateMemberName, vaultUsername, type VaultUserAdapter } from "./vault-users.js";
 import { createVault, inspectVault, listVaults, type VaultAdminAdapter, type VaultBucket, type VaultCreateResult } from "./vault-admin.js";
 import { verifyVault, type VaultVerificationAdapter } from "./vault-verify.js";
 import { planHostOptions, type HostOptions } from "./host-options.js";
@@ -153,7 +153,8 @@ export function cliHelp(): string {
     "Bootstrap: fos bootstrap [--mode native|docker|podman] [--domain DOMAIN] [--vault-id ID] [--wss-endpoint wss://HOST] [--keep]",
     "Vault users: fos vault add|rotate --mode MODE --vault-id ID [--wss-endpoint wss://HOST] [--keep]",
     "Vault revoke: fos vault revoke --mode MODE --vault-id ID",
-    "Regenerate a retained vault handoff: fos import --vault-id ID [--wss-endpoint wss://HOST] [--secrets-output PATH]",
+    "Shared-vault members: add --member NAME to vault add|rotate|revoke|verify or import; each member gets its own login and password.",
+    "Regenerate a retained vault handoff: fos import --vault-id ID [--member NAME] [--wss-endpoint wss://HOST] [--secrets-output PATH]",
     "",
     "Handoff endpoint order is --wss-endpoint, then the managed bootstrap endpoint. Interactive commands prompt if needed; unattended commands require an endpoint and --secrets-output.",
     "--keep retains only the generated vault credential for later fos import. Bootstrap always retains its administrator credential. Do not use administrator credentials in Obsidian.",
@@ -215,8 +216,8 @@ function administratorRecord(endpoint: string, credentials: { username: string; 
   return { kind: "administrator", username: credentials.username, password: credentials.password, endpoint };
 }
 
-function vaultRecord(endpoint: string, vaultId: string, credentials: { username: string; password: string }): CredentialRecord {
-  return { kind: "vault", vaultId, username: credentials.username, password: credentials.password, endpoint };
+function vaultRecord(endpoint: string, vaultId: string, credentials: { username: string; password: string }, member?: string): CredentialRecord {
+  return { kind: "vault", vaultId, ...(member === undefined ? {} : { member }), username: credentials.username, password: credentials.password, endpoint };
 }
 
 async function writeAdministrator(store: Partial<CredentialStore> | undefined, endpoint: string, credentials: { username: string; password: string }): Promise<void> {
@@ -225,15 +226,16 @@ async function writeAdministrator(store: Partial<CredentialStore> | undefined, e
   catch { throw failure("Credential store write failed"); }
 }
 
-async function writeVault(store: Partial<CredentialStore> | undefined, endpoint: string, vaultId: string, credentials: { username: string; password: string }): Promise<void> {
+async function writeVault(store: Partial<CredentialStore> | undefined, endpoint: string, vaultId: string, credentials: { username: string; password: string }, member?: string): Promise<void> {
   if (!store?.writeVault) return;
-  try { await store.writeVault(store.vaultPath?.(vaultId) ?? `${credentialRoot}/vaults/${vaultId}.json`, vaultRecord(endpoint, vaultId, credentials), writeOptions); }
+  const fileName = member === undefined ? vaultId : `${vaultId}@${member}`;
+  try { await store.writeVault(store.vaultPath?.(vaultId, member) ?? `${credentialRoot}/vaults/${fileName}.json`, vaultRecord(endpoint, vaultId, credentials, member), writeOptions); }
   catch { throw failure("Credential store write failed"); }
 }
 
-async function removeVault(store: Partial<CredentialStore> | undefined, vaultId: string): Promise<void> {
+async function removeVault(store: Partial<CredentialStore> | undefined, vaultId: string, member?: string): Promise<void> {
   if (!store?.removeVault) return;
-  try { await store.removeVault(vaultId); }
+  try { await (member === undefined ? store.removeVault(vaultId) : store.removeVault(vaultId, member)); }
   catch { throw failure("CREDENTIAL_STORE_REMOVE_FAILED"); }
 }
 
@@ -375,8 +377,8 @@ async function handoffPhrase(prompt: (() => Promise<string>) | undefined, unatte
   return phrase;
 }
 
-function vaultHandoffContents(username: string, password: string, handoff: HandoffResult): string {
-  return `${vaultSecretHandoff(username, password)}${handoff.uri ? `Obsidian import URI: ${handoff.uri}\n${handoff.qr}\n` : ""}`;
+function vaultHandoffContents(username: string, password: string, handoff: HandoffResult, member?: string): string {
+  return `${vaultSecretHandoff(username, password, member)}${handoff.uri ? `Obsidian import URI: ${handoff.uri}\n${handoff.qr}\n` : ""}`;
 }
 
 export async function runBootstrap(args: string[], options: RunBootstrapOptions): Promise<BootstrapResult> {
@@ -470,10 +472,10 @@ function validateVaultOptions(args: string[], action: VaultAction): void {
     list: ["--mode", "--admin-input"],
     create: ["--mode", "--vault-id", "--admin-input"],
     inspect: ["--mode", "--vault-id", "--admin-input"],
-    add: ["--mode", "--vault-id", "--admin-input", "--secrets-output", "--wss-endpoint", "--keep"],
-    rotate: ["--mode", "--vault-id", "--admin-input", "--secrets-output", "--wss-endpoint", "--keep"],
-    revoke: ["--mode", "--vault-id", "--admin-input"],
-    verify: ["--mode", "--vault-id", "--admin-input", "--vault-input", "--cross-vault-id"],
+    add: ["--mode", "--vault-id", "--member", "--admin-input", "--secrets-output", "--wss-endpoint", "--keep"],
+    rotate: ["--mode", "--vault-id", "--member", "--admin-input", "--secrets-output", "--wss-endpoint", "--keep"],
+    revoke: ["--mode", "--vault-id", "--member", "--admin-input"],
+    verify: ["--mode", "--vault-id", "--member", "--admin-input", "--vault-input", "--cross-vault-id"],
   };
   const flags = new Set(["--keep"]);
   for (let index = 1; index < args.length; index += 1) {
@@ -518,16 +520,24 @@ async function administratorPassword(options: RunVaultCommandOptions, path: stri
   return protectedSecret(options, undefined, "Administrator password: ", "ADMIN");
 }
 
-function vaultSecretHandoff(username: string, password: string): string {
-  return `Flash Osidian Sync vault credential (shown once)\nVault username: ${username}\nVault password: ${password}\nStore this password in Obsidian plugin settings.\n`;
+function vaultSecretHandoff(username: string, password: string, member?: string): string {
+  const destination = member === undefined ? "Store this password in Obsidian plugin settings."
+    : `Give this to member ${member} only. It belongs in Flash Sync Settings > Collaboration.`;
+  return `Flash Osidian Sync vault credential (shown once)\nVault username: ${username}\nVault password: ${password}\n${destination}\n`;
+}
+
+function memberOption(value: string | undefined): string | undefined {
+  if (value !== undefined && validateMemberName(value) !== true) throw failure("MEMBER_NAME_INVALID");
+  return value;
 }
 
 function importHandoffContents(handoff: HandoffResult): string {
   return `Obsidian import URI: ${handoff.uri}\n${handoff.qr}\n`;
 }
 
-function importedVault(record: CredentialRecord | undefined, vaultId: string): CredentialRecord {
-  if (!record || record.kind !== "vault" || record.vaultId !== vaultId || record.username !== `fos-vault-${vaultId}` || !record.password) {
+function importedVault(record: CredentialRecord | undefined, vaultId: string, member?: string): CredentialRecord {
+  if (!record || record.kind !== "vault" || record.vaultId !== vaultId || record.member !== member
+    || record.username !== vaultUsername(vaultId, member) || !record.password) {
     throw failure("VAULT_CREDENTIAL_UNAVAILABLE: rotate the vault credential and use --keep to enable import handoffs");
   }
   return record;
@@ -537,11 +547,13 @@ function importedVault(record: CredentialRecord | undefined, vaultId: string): C
 export async function runImportCommand(args: string[], options: RunImportCommandOptions): Promise<void> {
   if (args[0] !== "import") throw failure("IMPORT_COMMAND_REQUIRED");
   let vaultId: string | undefined;
+  let member: string | undefined;
   let endpoint: string | undefined;
   let output: string | undefined;
   for (let index = 1; index < args.length; index += 1) {
     const option = args[index];
     if (option === "--vault-id") { vaultId = value(args, index, option); index += 1; }
+    else if (option === "--member") { member = memberOption(value(args, index, option)); index += 1; }
     else if (option === "--wss-endpoint") { endpoint = validateEndpoint(value(args, index, option)); index += 1; }
     else if (option === "--secrets-output") { output = value(args, index, option); index += 1; }
     else throw failure(`UNKNOWN_IMPORT_OPTION:${option}`);
@@ -551,7 +563,8 @@ export async function runImportCommand(args: string[], options: RunImportCommand
   if (output && !options.secretOutput) throw failure("SECRETS_OUTPUT_ADAPTER_REQUIRED");
   if (!output && !options.unattended && !options.discloseInteractiveSecrets) throw failure("INTERACTIVE_SECRETS_OUTPUT_REQUIRED");
   if (!options.credentialStore.readVault) throw failure("VAULT_CREDENTIAL_UNAVAILABLE: rotate the vault credential and use --keep to enable import handoffs");
-  const record = importedVault(await options.credentialStore.readVault(vaultId), vaultId);
+  const record = importedVault(await (member === undefined ? options.credentialStore.readVault(vaultId)
+    : options.credentialStore.readVault(vaultId, member)), vaultId, member);
   const resolvedEndpoint = endpoint
     ?? await managedEndpoint(options.credentialStore)
     ?? (record.endpoint ? validateEndpoint(record.endpoint) : undefined)
@@ -561,6 +574,7 @@ export async function runImportCommand(args: string[], options: RunImportCommand
   const handoff = await options.renderHandoff({
     vaultId, server: resolvedEndpoint, username: record.username, password: record.password,
     s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1", s3AccessKeyId: "", s3SecretKey: "", inlineLimit: 262144, encryptionPhrase,
+    ...(member === undefined ? {} : { member }),
   });
   const contents = importHandoffContents(handoff);
   if (output) await options.secretOutput!.writeFileAtomically(output, contents, writeOptions);
@@ -574,6 +588,7 @@ export async function runVaultCommand(args: string[], options: RunVaultCommandOp
   const requestedMode = vaultOption(args, "--mode") as InstallMode | undefined;
   const mode = requestedMode ?? await options.resolveMode?.();
   let vaultId = vaultOption(args, "--vault-id");
+  const member = memberOption(vaultOption(args, "--member"));
   const input = vaultOption(args, "--admin-input");
   const vaultInput = vaultOption(args, "--vault-input");
   const crossVaultId = vaultOption(args, "--cross-vault-id");
@@ -600,8 +615,9 @@ export async function runVaultCommand(args: string[], options: RunVaultCommandOp
     }
     const password = await protectedSecret(options, vaultInput, "Vault password: ", "VAULT");
     if (!options.createVerificationAdapter) throw failure("VAULT_VERIFICATION_ADAPTER_REQUIRED");
-    const verification = await verifyVault(options.createVerificationAdapter(plan, { username: `fos-vault-${vaultId}`, password }, crossVaultId), vaultId!,
-      { username: `fos-vault-${vaultId}`, password }, crossVaultId);
+    const username = vaultUsername(vaultId!, member);
+    const verification = await verifyVault(options.createVerificationAdapter(plan, { username, password }, crossVaultId), vaultId!,
+      { username, password }, crossVaultId, member);
     return { verified: true, ...verification };
   }
   const password = await administratorPassword(options, input);
@@ -615,11 +631,11 @@ export async function runVaultCommand(args: string[], options: RunVaultCommandOp
   }
   const adapter = options.createAdapter(plan);
   const target = vaultId!;
-  if (action === "revoke") { await revokeVaultUser(adapter, administrator, target); await removeVault(options.credentialStore, target); return undefined; }
+  if (action === "revoke") { await revokeVaultUser(adapter, administrator, target, member); await removeVault(options.credentialStore, target, member); return undefined; }
   const adminAdapter = action === "add" && options.createAdminAdapter?.(plan, administrator);
   if (action === "add") {
-    const existingUser = await inspectVaultUser(adapter, administrator, target);
-    if (existingUser) { await options.showReview?.("Vault user already exists. No credentials changed."); return; }
+    const existingUser = await inspectVaultUser(adapter, administrator, target, member);
+    if (existingUser) { await options.showReview?.(`${member === undefined ? "Vault user" : `Member ${member}`} already exists. No credentials changed.`); return; }
     if (adminAdapter) await inspectVault(adminAdapter, administrator, target);
     else if (guided) throw failure("VAULT_ADMIN_ADAPTER_REQUIRED");
   }
@@ -627,32 +643,32 @@ export async function runVaultCommand(args: string[], options: RunVaultCommandOp
   if (output && !options.secretOutput) throw failure("SECRETS_OUTPUT_ADAPTER_REQUIRED");
   if (!output && !options.discloseInteractiveSecrets) throw failure("INTERACTIVE_SECRETS_OUTPUT_REQUIRED");
   if (action === "add" && guided) {
-    await options.showReview?.(["fos vault creation plan", `vault: ${target}`, `mode: ${mode}`, `endpoint: ${handoffEndpoint}`,
+    await options.showReview?.(["fos vault creation plan", `vault: ${target}`, ...(member === undefined ? [] : [`member: ${member}`]), `mode: ${mode}`, `endpoint: ${handoffEndpoint}`,
       `retention: ${keep ? "protected local credential (--keep)" : "one-time"}`, `handoff destination: ${output ?? "terminal (shown once)"}`].join("\n"));
     if (!await guided.confirm("Create this vault?")) return;
   }
   const encryptionPhrase = await handoffPhrase(options.promptEncryptionPhrase, !!input || !!options.unattended || !!options.json);
   if (action === "add" && adminAdapter) {
     // Recheck authorization after operator review, before creating a missing bucket.
-    if (await inspectVaultUser(adapter, administrator, target)) return;
+    if (await inspectVaultUser(adapter, administrator, target, member)) return;
     await createVault(adminAdapter, administrator, target);
   }
   const retained = action === "rotate" && options.credentialStore?.readVault
-    ? await options.credentialStore.readVault(target) : undefined;
+    ? await (member === undefined ? options.credentialStore.readVault(target) : options.credentialStore.readVault(target, member)) : undefined;
   const result = action === "add"
-    ? await addVaultUser(adapter, administrator, target, (size) => crypto.getRandomValues(new Uint8Array(size)))
-    : await rotateVaultUser(adapter, administrator, target, (size) => crypto.getRandomValues(new Uint8Array(size)));
+    ? await addVaultUser(adapter, administrator, target, (size) => crypto.getRandomValues(new Uint8Array(size)), member)
+    : await rotateVaultUser(adapter, administrator, target, (size) => crypto.getRandomValues(new Uint8Array(size)), member);
   if (!result.credential) return;
   await verifyVault(options.createVerificationAdapter!(plan, { username: result.credential.username, password: result.credential.password }), target,
-    { username: result.credential.username, password: result.credential.password });
+    { username: result.credential.username, password: result.credential.password }, undefined, member);
   const rendered = await renderVaultHandoff({
     vaultId: target, server: handoffEndpoint!, username: result.credential.username, password: result.credential.password,
     s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1", s3AccessKeyId: "", s3SecretKey: "", inlineLimit: 262144,
-    encryptionPhrase,
+    encryptionPhrase, ...(member === undefined ? {} : { member }),
   }, options.renderHandoff);
-  if (keep) await writeVault(options.credentialStore, handoffEndpoint!, target, result.credential);
-  else if (action === "rotate" && retained) await removeVault(options.credentialStore, target);
-  const handoff = vaultHandoffContents(result.credential.username, result.credential.password, rendered);
+  if (keep) await writeVault(options.credentialStore, handoffEndpoint!, target, result.credential, member);
+  else if (action === "rotate" && retained) await removeVault(options.credentialStore, target, member);
+  const handoff = vaultHandoffContents(result.credential.username, result.credential.password, rendered, member);
   if (output) await options.secretOutput!.writeFileAtomically(output, handoff, writeOptions);
   else if (!options.json) await options.discloseInteractiveSecrets!(handoff);
 }

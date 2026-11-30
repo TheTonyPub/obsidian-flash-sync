@@ -25,8 +25,8 @@ function passwordFrom(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64url");
 }
 
-export function usernameForVault(vaultId: string): string {
-  return `fos-vault-${vaultId}`;
+export function usernameForVault(vaultId: string, member?: string): string {
+  return member === undefined ? `fos-vault-${vaultId}` : `fos-vault-${vaultId}@${member}`;
 }
 
 function credential(username: string, randomBytes: RandomBytes): NatsCredential {
@@ -35,8 +35,8 @@ function credential(username: string, randomBytes: RandomBytes): NatsCredential 
 }
 
 /** Generates a vault-only credential for administrator-approved user creation or rotation. */
-export function generateVaultCredential(vaultId: string, randomBytes: RandomBytes = nodeRandomBytes): NatsCredential {
-  return credential(usernameForVault(vaultId), randomBytes);
+export function generateVaultCredential(vaultId: string, randomBytes: RandomBytes = nodeRandomBytes, member?: string): NatsCredential {
+  return credential(usernameForVault(vaultId, member), randomBytes);
 }
 
 /** Generates independent 256-bit passwords. Plaintext values are for one-time handoff only. */
@@ -66,9 +66,10 @@ function scopedVaultAuthorization(vault: NatsCredential): string {
           "$JS.API.CONSUMER.CREATE.${stream}.>",
           "$JS.API.CONSUMER.INFO.${stream}.>",
           "$JS.API.CONSUMER.DELETE.${stream}.>",
-          "$JS.API.CONSUMER.MSG.NEXT.${stream}.>"
+          "$JS.API.CONSUMER.MSG.NEXT.${stream}.>",
+          "fos.live.${vaultId}.>"
         ] }
-        subscribe: { allow: ["_INBOX.>", "$KV.${bucket}.>"] }
+        subscribe: { allow: ["_INBOX.>", "$KV.${bucket}.>", "fos.live.${vaultId}.>"] }
       }
     }`;
 }

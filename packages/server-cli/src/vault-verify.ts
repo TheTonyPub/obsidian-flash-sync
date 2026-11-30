@@ -12,11 +12,11 @@ export interface VaultVerificationAdapter {
 }
 
 /** Verifies the scoped operations required by the plugin without modifying user data. */
-export async function verifyVault(adapter: VaultVerificationAdapter, vaultId: string, credentials: VaultCredentials, crossVaultId?: string): Promise<{
+export async function verifyVault(adapter: VaultVerificationAdapter, vaultId: string, credentials: VaultCredentials, crossVaultId?: string, member?: string): Promise<{
   ownBucket: true;
   crossBucket: "not-tested" | "denied";
 }> {
-  if (!credentials.password || credentials.username !== `fos-vault-${vaultId}` || !await adapter.authenticate(credentials)) {
+  if (!credentials.password || credentials.username !== (member === undefined ? `fos-vault-${vaultId}` : `fos-vault-${vaultId}@${member}`) || !await adapter.authenticate(credentials)) {
     throw new Error("VAULT_AUTH_REQUIRED");
   }
   if (crossVaultId !== undefined && (!/^[A-Za-z0-9_-]+$/.test(crossVaultId) || crossVaultId === vaultId)) throw new Error("CROSS_VAULT_ID_INVALID");

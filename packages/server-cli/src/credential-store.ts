@@ -3,6 +3,8 @@ import { join } from "node:path";
 export type CredentialRecord = {
   kind: "administrator" | "vault";
   vaultId?: string;
+  /** Present only for a shared-vault member credential. */
+  member?: string;
   username: string;
   password: string;
   endpoint: string;
@@ -16,20 +18,28 @@ export interface AtomicFs {
 
 export interface CredentialStore {
   administratorPath: string;
-  vaultPath(vaultId: string): string;
+  vaultPath(vaultId: string, member?: string): string;
   readAdministrator(): Promise<CredentialRecord | undefined>;
-  readVault(vaultId: string): Promise<CredentialRecord | undefined>;
+  readVault(vaultId: string, member?: string): Promise<CredentialRecord | undefined>;
   writeAdministrator(record: CredentialRecord): Promise<void>;
   writeAdministrator(path: string, record: CredentialRecord, options: { owner: 0; mode: 0o600 }): Promise<void>;
   writeVault(record: CredentialRecord): Promise<void>;
   writeVault(path: string, record: CredentialRecord, options: { owner: 0; mode: 0o600 }): Promise<void>;
-  removeVault(vaultId: string): Promise<void>;
+  removeVault(vaultId: string, member?: string): Promise<void>;
 }
 
 const writeOptions = { owner: 0, mode: 0o600 } as const;
 
 function validVaultId(value: string): boolean {
   return /^[A-Za-z0-9_-]+$/.test(value);
+}
+
+function validMember(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(value));
+}
+
+function vaultUser(vaultId: string, member?: string): string {
+  return member === undefined ? `fos-vault-${vaultId}` : `fos-vault-${vaultId}@${member}`;
 }
 
 function validEndpoint(value: string): boolean {
@@ -45,7 +55,7 @@ function fail(operation: string): never {
   throw new Error(`Credential store ${operation} failed`);
 }
 
-function validate(record: unknown, expectedKind: CredentialRecord["kind"], vaultId?: string): CredentialRecord {
+function validate(record: unknown, expectedKind: CredentialRecord["kind"], vaultId?: string, member?: string): CredentialRecord {
   if (!record || typeof record !== "object") fail("record validation");
   const value = record as Partial<CredentialRecord>;
   if (value.kind !== expectedKind || typeof value.username !== "string" || !value.username
@@ -53,11 +63,12 @@ function validate(record: unknown, expectedKind: CredentialRecord["kind"], vault
     fail("record validation");
   }
   if (expectedKind === "administrator") {
-    if (value.vaultId !== undefined || value.username !== "fos-admin") fail("record validation");
+    if (value.vaultId !== undefined || value.member !== undefined || value.username !== "fos-admin") fail("record validation");
     return value as CredentialRecord;
   }
   if (typeof value.vaultId !== "string" || !validVaultId(value.vaultId) || value.vaultId !== vaultId
-    || value.username !== `fos-vault-${value.vaultId}`) fail("record validation");
+    || !validMember(value.member) || value.member !== member
+    || value.username !== vaultUser(value.vaultId, value.member)) fail("record validation");
   return value as CredentialRecord;
 }
 
@@ -71,19 +82,20 @@ function decode(contents: string): unknown {
 
 export function createCredentialStore(options: { rootDir: string; fs: AtomicFs }): CredentialStore {
   const administratorPath = join(options.rootDir, "administrator.json");
-  const vaultPath = (vaultId: string): string => {
+  const vaultPath = (vaultId: string, member?: string): string => {
     if (!validVaultId(vaultId)) throw new Error("Credential store vault ID is invalid");
-    return join(options.rootDir, "vaults", `${vaultId}.json`);
+    if (!validMember(member)) throw new Error("Credential store member is invalid");
+    return join(options.rootDir, "vaults", `${member === undefined ? vaultId : `${vaultId}@${member}`}.json`);
   };
-  const read = async (path: string, kind: CredentialRecord["kind"], vaultId?: string): Promise<CredentialRecord | undefined> => {
-    try { return validate(decode(await options.fs.readFile(path)), kind, vaultId); }
+  const read = async (path: string, kind: CredentialRecord["kind"], vaultId?: string, member?: string): Promise<CredentialRecord | undefined> => {
+    try { return validate(decode(await options.fs.readFile(path)), kind, vaultId, member); }
     catch (error) {
       if (missing(error)) return undefined;
       return fail("read");
     }
   };
-  const write = async (path: string, record: CredentialRecord, kind: CredentialRecord["kind"], vaultId?: string): Promise<void> => {
-    validate(record, kind, vaultId);
+  const write = async (path: string, record: CredentialRecord, kind: CredentialRecord["kind"], vaultId?: string, member?: string): Promise<void> => {
+    validate(record, kind, vaultId, member);
     try { await options.fs.writeFileAtomically(path, encode(record), writeOptions); }
     catch { fail("write"); }
   };
@@ -91,17 +103,17 @@ export function createCredentialStore(options: { rootDir: string; fs: AtomicFs }
     administratorPath,
     vaultPath,
     readAdministrator: () => read(administratorPath, "administrator"),
-    readVault: (vaultId) => read(vaultPath(vaultId), "vault", vaultId),
+    readVault: (vaultId, member) => read(vaultPath(vaultId, member), "vault", vaultId, member),
     writeAdministrator: (...args: [CredentialRecord] | [string, CredentialRecord, { owner: 0; mode: 0o600 }]) => {
       const [path, record] = typeof args[0] === "string" ? [args[0], args[1]!] : [administratorPath, args[0]];
       return write(path, record, "administrator");
     },
     writeVault: (...args: [CredentialRecord] | [string, CredentialRecord, { owner: 0; mode: 0o600 }]) => {
-      const [path, record] = typeof args[0] === "string" ? [args[0], args[1]!] : [vaultPath(args[0].vaultId ?? ""), args[0]];
-      return write(path, record, "vault", record.vaultId);
+      const [path, record] = typeof args[0] === "string" ? [args[0], args[1]!] : [vaultPath(args[0].vaultId ?? "", args[0].member), args[0]];
+      return write(path, record, "vault", record.vaultId, record.member);
     },
-    removeVault: async (vaultId) => {
-      try { await options.fs.removeFile(vaultPath(vaultId)); }
+    removeVault: async (vaultId, member) => {
+      try { await options.fs.removeFile(vaultPath(vaultId, member)); }
       catch (error) { if (!missing(error)) fail("remove"); }
     },
   };
