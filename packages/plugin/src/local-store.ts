@@ -75,6 +75,8 @@ export interface LiveDocRecord {
   fileId: string;
   state: Uint8Array;
   base?: { text: string; state: Uint8Array };
+  /** State when nothing local was waiting to publish; the base for judging offline changes. */
+  synced?: Uint8Array;
   updatedAt: number;
 }
 

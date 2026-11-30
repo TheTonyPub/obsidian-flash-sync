@@ -112,7 +112,7 @@ When several members have the same Markdown note open, their typing merges as th
 
 - Undo reverts only your own typing.
 - A member who closes the note or goes offline disappears from the others within 30 seconds. Cursors and presence are sent live and never stored.
-- If you keep typing offline, your changes are kept on this device and merge when you reconnect.
+- If you keep typing offline, your changes are kept on this device and merge when you reconnect. If someone else changed the same words in the meantime, the note switches to the version from the server, and your offline version is saved on this device in the `Flash Sync Conflict Reviews` folder with your additions ==highlighted== and removals ~~struck through~~. A notice links to it.
 - When typing pauses, the merged text is saved as an ordinary Markdown file in the shared vault. Members who don't have the note open, older plugin versions and backups get that file as usual.
 - An edit made while the note was closed (for example in another app) merges into the live note instead of replacing it.
 - Live editing starts once the note has synced at least once. A brand-new note, or one with edits still waiting to upload, uses ordinary file sync until it catches up.

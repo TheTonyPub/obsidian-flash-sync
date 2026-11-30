@@ -9,13 +9,14 @@ import { LivePortDouble, SubjectBusDouble } from "../doubles/live.js";
 const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 60) + 20));
 const stores: LocalStore[] = [];
 
-async function client(kv: NatsKvDouble, options: { name?: string; leader?: boolean; materialized?: string[] } = {}) {
+async function client(kv: NatsKvDouble, options: { name?: string; leader?: boolean; materialized?: string[]; conflicts?: unknown[] } = {}) {
   const store = await LocalStore.open(options.name ?? `live-${crypto.randomUUID()}`, indexedDBDouble.indexedDB);
   stores.push(store);
   const port = new LivePortDouble(kv, new SubjectBusDouble());
   const written = options.materialized ?? [];
   const doc = new LiveDoc({ fileId: "note", port, store, isLeader: () => options.leader ?? true, batchMs: 5, idleMs: 40,
-    materialize: async (text) => { written.push(text); return 100 + written.length; } });
+    materialize: async (text) => { written.push(text); return 100 + written.length; },
+    onOfflineConflict: (versions) => { options.conflicts?.push(versions); } });
   return { doc, port, store, written, text: () => doc.text.toString(), type: (next: string) => applyTextChange(doc.text, next) };
 }
 
@@ -126,5 +127,46 @@ describe("live doc", () => {
     await anna.doc.noteRemoteFile("older", 3, true);
     expect(anna.text()).toBe("text");
     expect(Y.encodeStateAsUpdate(anna.doc.doc).byteLength).toBeGreaterThan(0);
+  });
+
+  it("returns to the server text and hands over offline typing that overlaps others' changes", async () => {
+    const kv = new NatsKvDouble();
+    const conflicts: unknown[] = [];
+    const anna = await client(kv);
+    const boris = await client(kv, { conflicts });
+    await anna.doc.open({ text: "title\nshared line\nend\n", revision: 1 });
+    await boris.doc.open({ text: "title\nshared line\nend\n", revision: 1 });
+    await settle(100);
+    boris.port.offline = true;
+    boris.type("title\nshared line by boris\nend\n");
+    anna.type("title\nshared line by anna\nend\n");
+    await settle(100);
+    boris.port.offline = false;
+    await boris.doc.resume();
+    await settle(100);
+    expect(anna.text()).toBe("title\nshared line by anna\nend\n");
+    expect(boris.text()).toBe(anna.text());
+    expect(conflicts).toEqual([{ base: "title\nshared line\nend\n", local: "title\nshared line by boris\nend\n",
+      server: "title\nshared line by anna\nend\n" }]);
+    expect(await boris.store.liveOutbox("note")).toHaveLength(0);
+  });
+
+  it("merges offline typing on other lines without a copy", async () => {
+    const kv = new NatsKvDouble();
+    const conflicts: unknown[] = [];
+    const anna = await client(kv);
+    const boris = await client(kv, { conflicts });
+    await anna.doc.open({ text: "a\nb\nc\n", revision: 1 });
+    await boris.doc.open({ text: "a\nb\nc\n", revision: 1 });
+    await settle(100);
+    boris.port.offline = true;
+    boris.type("a\nb\nc\nboris\n");
+    anna.type("anna\na\nb\nc\n");
+    await settle(100);
+    boris.port.offline = false;
+    await boris.doc.resume();
+    await settle(100);
+    expect(anna.text()).toBe("anna\na\nb\nc\nboris\n");
+    expect(conflicts).toEqual([]);
   });
 });

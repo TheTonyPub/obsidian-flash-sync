@@ -21,6 +21,7 @@ async function until(check: () => boolean | Promise<boolean>, timeout = 8_000): 
 
 interface Client {
   name: string;
+  offlineCopies: Array<{ path: string; local: string }>;
   vault: VaultDouble;
   port: LivePortDouble;
   session: SharedFolderSession;
@@ -42,6 +43,7 @@ async function join(shared: ReturnType<typeof server>, name: string, files: Reco
   const vault = new VaultDouble();
   for (const [path, content] of Object.entries(files)) vault.write(path, enc(content));
   const port = new LivePortDouble(shared.kv, shared.bus);
+  const offlineCopies: Client["offlineCopies"] = [];
   const kv = shared.kv;
   const view: KvPort = {
     get: (key) => kv.get(key), list: () => kv.list(), put: (key, value) => kv.put(key, value),
@@ -55,10 +57,11 @@ async function join(shared: ReturnType<typeof server>, name: string, files: Reco
     connect: async (_config, status) => { status.connected = true; status.connectionState = "CONNECTED"; return view; },
     openStore: (store) => LocalStore.open(`${store}-${crypto.randomUUID()}`, indexedDBDouble.indexedDB),
     live: { batchMs: 10, idleMs: 150 },
+    onOfflineConflict: (path, versions) => { offlineCopies.push({ path, local: versions.local }); },
   });
   sessions.push(session);
   await session.start();
-  const client: Client = { name, vault, port, session, text: () => client.handle?.doc.text.toString() ?? "" };
+  const client: Client = { name, vault, port, session, offlineCopies, text: () => client.handle?.doc.text.toString() ?? "" };
   return client;
 }
 
@@ -68,6 +71,11 @@ async function openLive(client: Client, path = "Team/note.md"): Promise<LiveHand
     return Boolean(client.handle);
   });
   return client.handle!;
+}
+
+function applyText(client: Client, next: string): void {
+  const text = client.handle!.doc.text;
+  text.doc!.transact(() => { text.delete(0, text.length); text.insert(0, next); });
 }
 
 function remoteText(kv: NatsKvDouble): string | undefined {
@@ -116,6 +124,26 @@ describe("live editing simulation", () => {
     boris.port.offline = false;
     await boris.session.resume();
     await until(() => anna.text() === "zero\none\ntwo\nthree\n" && boris.text() === anna.text());
+  });
+
+  it("keeps the server text and hands over overlapping offline typing", { timeout: 20_000 }, async () => {
+    const shared = server();
+    const anna = await join(shared, "anna", { "Team/note.md": "Status: draft\n" });
+    await until(() => remoteText(shared.kv) === "Status: draft\n");
+    const boris = await join(shared, "boris");
+    await openLive(anna);
+    await openLive(boris);
+    await wait(100);
+    boris.port.offline = true;
+    applyText(boris, "Status: approved by Boris\n");
+    applyText(anna, "Status: rejected\n");
+    await wait(100);
+    boris.port.offline = false;
+    await boris.session.resume();
+    await until(() => boris.text() === "Status: rejected\n" && anna.text() === "Status: rejected\n");
+    expect(boris.offlineCopies).toEqual([{ path: "Team/note.md", local: "Status: approved by Boris\n" }]);
+    expect(anna.offlineCopies).toEqual([]);
+    await until(() => remoteText(shared.kv) === "Status: rejected\n");
   });
 
   it("merges a file edit from a member without the note open", { timeout: 20_000 }, async () => {

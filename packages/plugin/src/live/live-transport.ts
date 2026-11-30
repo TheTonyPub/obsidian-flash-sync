@@ -70,6 +70,12 @@ export class LiveTransport {
     return total;
   }
 
+  /** Everything known to be on the server, merged; undefined before anything was read. */
+  serverState(): Uint8Array | undefined {
+    const parts = [...(this.snapshot ? [this.snapshot.value] : []), ...this.updates.values()];
+    return parts.length ? Y.mergeUpdates(parts) : undefined;
+  }
+
   /** True when no snapshot and no update exist for this note. */
   get empty(): boolean { return !this.snapshot && this.updates.size === 0; }
 

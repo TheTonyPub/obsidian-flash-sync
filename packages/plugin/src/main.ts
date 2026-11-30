@@ -21,6 +21,7 @@ import { EasySyncSettingTab } from "./settings/tab.js";
 import { liveEditorExtension, type BindableView } from "./live/editor-binding.js";
 import { LiveEditors } from "./live/live-editors.js";
 import type { Peer } from "./live/awareness.js";
+import { offlineChangesNote, type OfflineVersions } from "./live/offline-conflict.js";
 import { ImportConfigModal } from "./settings/transfer-modals.js";
 
 function validIncluded(path: string): boolean {
@@ -472,6 +473,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
       connect: (config, status) => connectVault(config, { getSecret: async (key) => this.app.secretStorage.getSecret(key) },
         (options, bucket, sessionStatus) => connectExistingNatsBucket(options, bucket, sessionStatus, this.logger), status),
       openStore: (name) => LocalStore.open(name),
+      onOfflineConflict: (path, versions) => this.keepOfflineChanges(path, versions),
       logger: this.logger,
       onChange: () => { this.settingsTab?.onSharedStatus(); void this.liveEditors?.refresh(); },
     });
@@ -825,6 +827,28 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
   async compareConflict(operationId: string): Promise<ConflictComparison> {
     if (!this.engine) throw new Error("Conflict review is unavailable until sync starts");
     return this.engine.compareConflict(operationId);
+  }
+
+  /**
+   * Offline typing overlapped other members' edits: the note already shows the server's
+   * version, so this device's version goes to a local-only note with its changes marked.
+   */
+  private async keepOfflineChanges(notePath: string, versions: OfflineVersions): Promise<void> {
+    const note = offlineChangesNote(notePath, versions);
+    let path = `${CONFLICT_REVIEW_FOLDER}/${note.name}`;
+    if (!this.app.vault.getAbstractFileByPath(CONFLICT_REVIEW_FOLDER)) await this.app.vault.createFolder(CONFLICT_REVIEW_FOLDER);
+    for (let index = 2; this.app.vault.getAbstractFileByPath(path); index++) {
+      path = `${CONFLICT_REVIEW_FOLDER}/${note.name.replace(/\.md$/, ` ${index}.md`)}`;
+    }
+    await this.app.vault.create(path, note.content);
+    const title = notePath.split("/").pop()?.replace(/\.md$/i, "") ?? notePath;
+    const message = document.createDocumentFragment();
+    message.appendText(`"${title}" changed on the server while you were offline. It now shows the current version. ` +
+      "Your offline changes are saved on this device in ");
+    const link = message.createEl("a", { text: path.split("/").pop(), href: "#" });
+    link.addEventListener("click", (event) => { event.preventDefault(); void this.app.workspace.openLinkText(path, "", true); });
+    message.appendText(".");
+    new Notice(message, 0);
   }
 
   async createConflictReview(operationId: string): Promise<string> {

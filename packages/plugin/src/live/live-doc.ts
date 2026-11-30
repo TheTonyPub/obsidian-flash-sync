@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import type { PluginLogger } from "../diagnostics.js";
 import type { LiveDocRecord, LiveOutboxEntry } from "../local-store.js";
 import { LiveTransport, type LivePort } from "./live-transport.js";
+import { offlineConflict, type OfflineVersions } from "./offline-conflict.js";
 import { applyTextChange } from "./text-diff.js";
 
 /** Transaction origin for updates that came from KV, the cache or a claimed merge; never re-published. */
@@ -28,7 +29,15 @@ export interface LiveDocOptions {
   compactCount?: number;
   compactBytes?: number;
   logger?: PluginLogger;
+  /**
+   * Offline typing overlapped other members' changes. The doc has already gone back to the
+   * server's text; this keeps the device's version somewhere the member can find it.
+   */
+  onOfflineConflict?(versions: OfflineVersions): void | Promise<void>;
 }
+
+/** Transaction origin of the edit that returns the doc to the server's text after an offline conflict. */
+export const OFFLINE_REVERT_ORIGIN = "flash-sync-offline-revert";
 
 /** What the file engine knows about the note when it is opened. */
 export interface LiveFileState {
@@ -81,6 +90,7 @@ export class LiveDoc {
   private idleTimer?: ReturnType<typeof setTimeout>;
   private materialized?: string;
   private remoteDepth = 0;
+  private synced?: Uint8Array;
   private closed = false;
   online = false;
 
@@ -114,12 +124,14 @@ export class LiveDoc {
     if (cached) {
       Y.applyUpdate(this.doc, cached.state, REMOTE_ORIGIN);
       this.base = cached.base;
+      this.synced = cached.synced;
     }
     const pending = await this.options.store.liveOutbox(this.fileId);
     for (const entry of pending) Y.applyUpdate(this.doc, entry.update, REMOTE_ORIGIN);
     try {
       await this.transport.start();
       this.online = true;
+      if (pending.length) await this.checkOffline(pending);
     } catch (error) {
       this.options.logger?.debug("live.offline_open", { reason: String(error) });
     }
@@ -132,6 +144,10 @@ export class LiveDoc {
     if (file.text === this.text.toString()) this.setBase();
     this.materialized = file.text;
     await this.flush();
+    if (this.online && !(await this.options.store.liveOutbox(this.fileId)).length) {
+      this.synced = Y.encodeStateAsUpdate(this.doc);
+      await this.cache();
+    }
   }
 
   /** Reconnect: read what was missed, then publish what is queued. */
@@ -146,6 +162,9 @@ export class LiveDoc {
       this.online = false;
       return;
     }
+    await this.persistChain;
+    const pending = await this.options.store.liveOutbox(this.fileId);
+    if (pending.length) await this.checkOffline(pending);
     await this.flush();
   }
 
@@ -256,10 +275,41 @@ export class LiveDoc {
       return;
     }
     await this.options.store.confirmLive(pending.map((entry) => entry.id));
+    await this.persistChain;
+    if (!(await this.options.store.liveOutbox(this.fileId)).length) this.synced = Y.encodeStateAsUpdate(this.doc);
     await this.cache();
     if (this.transport.needsCompaction && await this.transport.compact().catch(() => false) && (this.options.isLeader?.() ?? true)) {
       await this.materialize();
     }
+  }
+
+  /**
+   * Before publishing typing queued while offline, compare three texts: the last fully
+   * published state, that state plus the queued typing, and the server. Changes to
+   * different lines merge as usual. When they touch the same lines, the doc returns to the
+   * server's text and the device's version is handed to `onOfflineConflict`.
+   */
+  private async checkOffline(pending: LiveOutboxEntry[]): Promise<void> {
+    const server = this.transport.serverState();
+    if (!this.synced || !server) return;
+    const text = (updates: Uint8Array[]): string | undefined => {
+      const doc = new Y.Doc();
+      try {
+        for (const update of updates) Y.applyUpdate(doc, update);
+        // Missing dependencies mean the comparison would be partial; merge as usual instead.
+        return doc.store.pendingStructs || doc.store.pendingDs ? undefined : doc.getText("md").toString();
+      } finally { doc.destroy(); }
+    };
+    const base = text([this.synced]);
+    const local = text([this.synced, ...pending.map((entry) => entry.update)]);
+    const serverText = text([server]);
+    if (base === undefined || local === undefined || serverText === undefined) return;
+    const versions = { base, local, server: serverText };
+    if (!offlineConflict(versions)) return;
+    this.options.logger?.debug("live.offline_conflict", { pending: pending.length });
+    this.doc.transact(() => applyTextChange(this.text, serverText), OFFLINE_REVERT_ORIGIN);
+    try { await this.options.onOfflineConflict?.(versions); }
+    catch (error) { this.options.logger?.error("live.offline_copy_failed", error); }
   }
 
   private setBase(): void {
@@ -268,7 +318,7 @@ export class LiveDoc {
 
   private async cache(): Promise<void> {
     if (this.doc.isDestroyed) return;
-    await this.options.store.putLiveDoc({ fileId: this.fileId, state: Y.encodeStateAsUpdate(this.doc), base: this.base, updatedAt: Date.now() })
+    await this.options.store.putLiveDoc({ fileId: this.fileId, state: Y.encodeStateAsUpdate(this.doc), base: this.base, synced: this.synced, updatedAt: Date.now() })
       .catch((error: unknown) => this.options.logger?.error("live.cache_failed", error));
   }
 }

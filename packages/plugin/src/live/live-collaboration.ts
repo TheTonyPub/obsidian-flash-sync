@@ -5,6 +5,7 @@ import type { LocalStore } from "../local-store.js";
 import { LivePresence, type PresenceUser } from "./awareness.js";
 import { LiveDoc } from "./live-doc.js";
 import { liveSubjects, type LivePort } from "./live-transport.js";
+import type { OfflineVersions } from "./offline-conflict.js";
 
 export interface LiveCollaborationOptions {
   vaultId: string;
@@ -18,6 +19,8 @@ export interface LiveCollaborationOptions {
   logger?: PluginLogger;
   batchMs?: number;
   idleMs?: number;
+  /** Offline typing in `path` overlapped others' changes; the note now shows the server's text. */
+  onOfflineConflict?(path: string, versions: OfflineVersions): void | Promise<void>;
 }
 
 /** An open live note handed to an editor; call `release` when the editor lets go. */
@@ -64,6 +67,7 @@ export class LiveCollaboration {
         batchMs: this.options.batchMs, idleMs: this.options.idleMs,
         isLeader: () => created.presence.isLeader(),
         materialize: (text) => this.materialize(entry.fileId, text),
+        onOfflineConflict: (versions) => this.options.onOfflineConflict?.(created.path, versions),
       });
       created.presence = new LivePresence(created.doc.doc, this.options.port,
         liveSubjects.awareness(this.options.vaultId, entry.fileId), this.options.user);

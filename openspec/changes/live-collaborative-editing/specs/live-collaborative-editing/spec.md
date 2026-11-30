@@ -28,6 +28,13 @@ A change to a live note that does not come from the bound editor, including an o
 - **WHEN** Boris edits the note offline while Anna types online, and Boris reconnects
 - **THEN** both changes are present in the result
 
+### Requirement: Overlapping offline edits are kept aside
+When a member reconnects with live typing made offline, the plugin SHALL compare the last fully published text, the member's version and the server's text. Changes to different text SHALL merge. When both sides changed the same text, the note SHALL switch to the server's text for everyone, the member's version SHALL be saved as a local-only note with their changes marked `==added==` and `~~removed~~`, and a notice SHALL link to it.
+
+#### Scenario: Same sentence changed offline
+- **WHEN** Boris rewrites a sentence offline that Anna rewrote online, and Boris reconnects
+- **THEN** both see Anna's sentence and Boris gets a local note with his version highlighted
+
 ### Requirement: Durable and idempotent live updates
 A local live update SHALL be persisted in the durable outbox before it counts as pending and SHALL stay until its KV put succeeds. Applying the same update or snapshot twice SHALL not change the text. Compaction SHALL never drop an update that is not in the snapshot.
 

@@ -6,6 +6,7 @@ import { SyncStatus, type KvPort, type VaultConnectionConfig } from "./connectio
 import { errorSummary, type PluginLogger } from "./diagnostics.js";
 import type { LocalStore } from "./local-store.js";
 import { LiveCollaboration, type LiveHandle } from "./live/live-collaboration.js";
+import type { OfflineVersions } from "./live/offline-conflict.js";
 import { MarkdownSyncEngine, type MarkdownVault } from "./markdown-sync.js";
 import { PLUGIN_ID } from "./plugin-identity.js";
 
@@ -141,6 +142,8 @@ export interface SharedFolderSessionOptions {
   retryDelay?(attempt: number): number | undefined;
   /** Called after each state change, for status bars and settings. */
   onChange?(): void;
+  /** Offline typing in a shared note overlapped others' changes; `localPath` now shows the server's text. */
+  onOfflineConflict?(localPath: string, versions: OfflineVersions): void | Promise<void>;
   /** Live editing timings; tests shorten them. */
   live?: { batchMs?: number; idleMs?: number };
 }
@@ -248,7 +251,8 @@ export class SharedFolderSession {
       const name = presenceName(settings) || deviceId;
       const live = port ? new LiveCollaboration({ vaultId: settings.vaultId, deviceId, member: this.member, port, kv, store,
         user: { name, color: settings.color || randomColor() }, inlineLimit: this.options.inlineLimit, logger: this.options.logger,
-        batchMs: this.options.live?.batchMs, idleMs: this.options.live?.idleMs }) : undefined;
+        batchMs: this.options.live?.batchMs, idleMs: this.options.live?.idleMs,
+        onOfflineConflict: (path, versions) => this.options.onOfflineConflict?.(`${this.folder}/${path}`, versions) }) : undefined;
       this.live = live;
       const engine = new MarkdownSyncEngine({ deviceId, member: this.member, vaultId: settings.vaultId,
         vault: new PrefixedVault(this.options.vault, this.folder), store, kv, status: this.status,

@@ -27,6 +27,11 @@
 - [x] 4.2 README Collaboration section and design note for presence UI (captures pending). Done when: sections exist.
 - [x] 4.3 Run the evidence commands and `openspec validate live-collaborative-editing --strict`. Done when: all pass.
 
-## 5. Owner acceptance (deferrable)
+## 5. Owner feedback
 
-- [ ] 5.1 Two desktops and one phone type in one note on a disposable server; check cursors, offline merge and a closed-note client. Done when: results are recorded in the PR.
+- [x] 5.2 Visible swatches on mobile, 16 colors with a saved random default, names always shown over cursors. Done when: settings tests and a browser check pass.
+- [x] 5.3 `live/offline-conflict.ts`: overlapping offline typing returns the note to the server text and saves the member's version as a local highlighted note with a notice. Done when: unit and simulation tests cover conflict and clean merge.
+
+## 6. Owner acceptance (deferrable)
+
+- [ ] 6.1 Two desktops and one phone type in one note on a disposable server; check cursors, offline merge and a closed-note client. Done when: results are recorded in the PR.
