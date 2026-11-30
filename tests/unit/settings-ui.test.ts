@@ -123,6 +123,8 @@ const ui = vi.hoisted(() => {
     registerEditorExtension(): void {}
     registerDomEvent(): void {}
     registerEvent(): void {}
+    registerView(): void {}
+    addCommand(): void {}
   }
 
   class FakePluginSettingTab {
@@ -276,7 +278,7 @@ async function createPlugin() {
   const app = {
     secretStorage: { getSecret: (key: string) => secrets.get(key) ?? null, setSecret: (key: string, value: string) => secrets.set(key, value) },
     setting: { open: vi.fn(), openTabById: vi.fn() },
-    workspace: { onLayoutReady: () => {}, getActiveViewOfType: () => null, openLinkText: vi.fn(), getLeavesOfType: () => [], on: vi.fn() },
+    workspace: { onLayoutReady: () => {}, getActiveViewOfType: () => null, getActiveFile: () => null, openLinkText: vi.fn(), getLeavesOfType: () => [], on: vi.fn() },
     vault: {
       on: vi.fn(),
       adapter: { exists: async () => false, read: async () => "" }, configDir: ".obsidian",
@@ -362,7 +364,7 @@ describe("settings sections", () => {
 
     expect(findText(tab.containerEl, "flash-sync").tagName).toBe("h2");
     expect(tabs(tab).map((button) => button.getAttribute("data-section"))).toEqual(["sync", "server", "collaboration", "advanced"]);
-    expect(tabs(tab).map((button) => byClass(button, "flash-sync-tab-label").textContent)).toEqual(["Sync", "Server", "Collaboration", "Advanced"]);
+    expect(tabs(tab).map((button) => byClass(button, "flash-sync-tab-label").textContent)).toEqual(["Overview", "Sync", "Collaboration", "Advanced"]);
     expect(tabs(tab)[0].getAttribute("aria-selected")).toBe("true");
     expect(panelOf(tab).id).toBe("flash-sync-panel-sync");
     expect(tab.containerEl.querySelector("select")).toBeNull();
@@ -412,7 +414,7 @@ describe("settings sections", () => {
     plugin.status.connectionState = "AUTH_ERROR";
     plugin.status.refresh();
     expect(visible(marker)).toBe(true);
-    expect(marker.textContent).toContain("needs attention");
+    expect(marker.textContent).toContain("need attention");
 
     plugin.status.value = "SYNCED";
     plugin.status.connectionState = "CONNECTED";
@@ -462,6 +464,16 @@ describe("Sync section", () => {
     findButton(summary, "Update password").click();
     await vi.waitFor(() => expect(panelOf(tab).id).toBe("flash-sync-panel-server"));
     expect(ui.getFocused()).toBe(findSettingInput(panelOf(tab), "Password"));
+  });
+
+  it("shows Sync and Collaboration status separately on the Overview tab", async () => {
+    stubClipboard();
+    const { tab } = await createPlugin();
+    const panel = panelOf(tab);
+    expect(panel.textContent).toContain("This vault isn't syncing yet");
+    expect(panel.textContent).toContain("Collaboration is off");
+    findButton(panel, "Set up collaboration").click();
+    await vi.waitFor(() => expect(panelOf(tab).id).toBe("flash-sync-panel-collaboration"));
   });
 
   it("offers Paste transfer code first and Set up manually second on first run", async () => {
@@ -1011,7 +1023,7 @@ describe("Server section", () => {
 
     tabs(tab)[1].dispatch("keydown", { key: "ArrowRight" });
     await vi.waitFor(() => expect(ui.modals).toHaveLength(1));
-    expect(ui.modals[0].contentEl.textContent).toContain("Server");
+    expect(ui.modals[0].contentEl.textContent).toContain("Sync");
     findText(ui.modals[0].contentEl, "Keep editing").click();
     await vi.waitFor(() => expect(ui.getFocused()).toBe(tabs(tab)[1]));
     expect(panelOf(tab).id).toBe("flash-sync-panel-server");

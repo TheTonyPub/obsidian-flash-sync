@@ -1,3 +1,5 @@
+> Approved: 2026-11-30 by the owner.
+
 ## Why
 
 The shared folder has no S3 today: its engine gets no blob port, so non-Markdown files and Markdown above the inline limit stay local there. The collaboration group also needs its own storage, apart from the personal vault. Collaborators are visible only in a status-bar item, and the settings tabs mix connection status with sync details.

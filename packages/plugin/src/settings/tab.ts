@@ -63,9 +63,14 @@ export class EasySyncSettingTab extends PluginSettingTab {
     this.collaborationSection = new CollaborationSection(context);
   }
 
+  /** Opens the settings tab at a section; used by the collaborators view. */
+  async openSection(section: SettingsSection): Promise<void> { await this.selectSection(section); }
+
   /** The shared folder session changed state; only its status label updates. */
   onSharedStatus(): void {
-    if (this.panel && this.activeSection === "collaboration") this.collaborationSection.refresh();
+    if (!this.panel) return;
+    if (this.activeSection === "collaboration") this.collaborationSection.refresh();
+    else if (this.activeSection === "sync") this.syncSection.renderCollaboration();
   }
 
   hide(): void {
@@ -99,7 +104,7 @@ export class EasySyncSettingTab extends PluginSettingTab {
       if (section === "sync") tab.createSpan({ cls: "flash-sync-tab-badge" }).hidden = true;
       if (section === "server") {
         const marker = tab.createSpan({ cls: "flash-sync-tab-marker" });
-        marker.createSpan({ cls: "flash-sync-visually-hidden", text: "Server needs attention" });
+        marker.createSpan({ cls: "flash-sync-visually-hidden", text: "Sync settings need attention" });
         marker.hidden = true;
       }
       tab.addEventListener("click", () => { void this.selectSection(section); });
@@ -212,7 +217,7 @@ export class EasySyncSettingTab extends PluginSettingTab {
       let choice: "apply" | "discard" | "keep";
       try {
         choice = await new Promise<"apply" | "discard" | "keep">((resolve) => {
-          new DraftSwitchModal(this.app, "Server", resolve).open();
+          new DraftSwitchModal(this.app, "Sync", resolve).open();
         });
       } finally { this.navigationDecisionPending = false; }
       if (choice === "keep") return;

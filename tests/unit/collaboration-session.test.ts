@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import type { BlobPort } from "../../packages/plugin/src/blob-storage.js";
 import { decodeRecord } from "../../packages/protocol/src/index.js";
 import { LocalStore } from "../../packages/plugin/src/local-store.js";
-import { CURSOR_COLORS, memberFromUsername, randomColor, presenceName, sanitizeCollaboration, validateCollaboration,
+import { CURSOR_COLORS, memberFromUsername, randomColor, presenceName, sharedS3Configured, sanitizeCollaboration, validateCollaboration,
   type CollaborationSettings } from "../../packages/plugin/src/collaboration.js";
 import { SharedFolderSession } from "../../packages/plugin/src/shared-folder.js";
 import { indexedDBDouble, NatsKvDouble, VaultDouble } from "../doubles/index.js";
@@ -9,7 +10,7 @@ import { indexedDBDouble, NatsKvDouble, VaultDouble } from "../doubles/index.js"
 const enc = (value: string) => new TextEncoder().encode(value);
 const settings = (patch: Partial<CollaborationSettings> = {}): CollaborationSettings => ({
   enabled: true, folder: "Team", vaultId: "team", server: "wss://sync.example.test", username: "fos-vault-team@anna",
-  passwordSecretKey: "flash-sync-shared-1", displayName: "", color: "", ...patch,
+  passwordSecretKey: "flash-sync-shared-1", displayName: "", color: "", s3Endpoint: "", s3Bucket: "", s3Region: "", s3AccessKeyId: "", s3SecretKeySecretKey: "", ...patch,
 });
 const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -41,12 +42,27 @@ describe("collaboration settings", () => {
   });
 });
 
+describe("collaboration S3 settings", () => {
+  const s3 = { s3Endpoint: "https://s3.team.test", s3Bucket: "team", s3Region: "eu-west-1", s3AccessKeyId: "AKIA" };
+
+  it("is off by default and needs every field once started", () => {
+    expect(sanitizeCollaboration({})).toMatchObject({ s3Endpoint: "", s3Bucket: "", s3Region: "", s3AccessKeyId: "", s3SecretKeySecretKey: "" });
+    expect(validateCollaboration(settings(), true, "personal")).toEqual({});
+    expect(Object.keys(validateCollaboration(settings({ s3Endpoint: "https://s3.team.test" }), true, "personal")).sort())
+      .toEqual(["s3AccessKeyId", "s3Bucket", "s3Region", "s3Secret"]);
+    expect(validateCollaboration(settings(s3), true, "personal", true)).toEqual({});
+    expect(validateCollaboration(settings({ ...s3, s3Endpoint: "http://s3.team.test" }), true, "personal", true)).toHaveProperty("s3Endpoint");
+    expect(sharedS3Configured(settings({ ...s3, s3SecretKeySecretKey: "key" }))).toBe(true);
+    expect(sharedS3Configured(settings(s3))).toBe(false);
+  });
+});
+
 describe("shared folder session", () => {
-  async function session(kv: NatsKvDouble, vault: VaultDouble, patch: Partial<CollaborationSettings> = {}, connect?: () => Promise<NatsKvDouble>) {
+  async function session(kv: NatsKvDouble, vault: VaultDouble, patch: Partial<CollaborationSettings> = {}, connect?: () => Promise<NatsKvDouble>, blob?: BlobPort) {
     const stores: LocalStore[] = [];
     const connectFn = vi.fn(async (config: unknown) => (config && connect ? connect() : kv));
     const shared = new SharedFolderSession({
-      settings: settings(patch), deviceId: `device-${crypto.randomUUID()}`, vault, inlineLimit: 512 * 1024,
+      settings: settings(patch), blob, deviceId: `device-${crypto.randomUUID()}`, vault, inlineLimit: 512 * 1024,
       connect: async (config, status) => { const port = await connectFn(config); status.connected = true; status.connectionState = "CONNECTED"; return port; },
       openStore: async (name) => { const store = await LocalStore.open(`${name}-${crypto.randomUUID()}`, indexedDBDouble.indexedDB); stores.push(store); return store; },
       retryDelay: (attempt) => attempt > 2 ? undefined : 5,
@@ -68,6 +84,34 @@ describe("shared folder session", () => {
     expect(shared.member).toBe("anna");
     expect(shared.connected).toBe(true);
     await shared.stop();
+  });
+
+  it("uploads blob files to the shared S3 when one is configured and keeps them local otherwise", async () => {
+    const uploaded = new Map<string, Uint8Array>();
+    const blob: BlobPort = { upload: async (key, value) => { uploaded.set(key, value); }, download: async (key) => uploaded.get(key)! };
+    const image = new Uint8Array([1, 2, 3, 250]);
+    const withS3 = new NatsKvDouble();
+    const vaultA = new VaultDouble();
+    vaultA.write("Team/pic.png", image);
+    const a = await session(withS3, vaultA, {}, undefined, blob);
+    await a.shared.start();
+    await wait(80);
+    const record = withS3.list().filter((entry) => entry.key.startsWith("f.")).map((entry) => decodeRecord(entry.value));
+    expect(record.map((r) => [r.path, r.kind])).toEqual([["pic.png", "blob"]]);
+    expect(uploaded.size).toBe(1);
+    expect(a.shared.status.attachmentState).toBe("CONFIGURED");
+    await a.shared.stop();
+
+    const without = new NatsKvDouble();
+    const vaultB = new VaultDouble();
+    vaultB.write("Team/pic.png", image);
+    const b = await session(without, vaultB);
+    await b.shared.start();
+    await wait(80);
+    expect(without.list().filter((entry) => entry.key.startsWith("f."))).toHaveLength(0);
+    expect(vaultB.read("Team/pic.png")).toEqual(image);
+    expect(b.shared.status.attachmentState).toBe("NOT_CONFIGURED");
+    await b.shared.stop();
   });
 
   it("routes editor captures by folder", async () => {

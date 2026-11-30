@@ -1,5 +1,7 @@
 import { EditorView } from "@codemirror/view";
-import { App, MarkdownView, Notice, Platform, Plugin, TFile, setIcon } from "obsidian";
+import { App, MarkdownView, Notice, Platform, Plugin, TFile, setIcon, type WorkspaceLeaf } from "obsidian";
+import { sharedFact } from "./settings/collaboration-section.js";
+import { COLLABORATORS_VIEW_TYPE, CollaboratorsView } from "./collaborators-view.js";
 import { normalizePath } from "@flash-osidian-sync/protocol";
 import { connectExistingNatsBucket, connectVault, SyncStatus, type KvPort } from "./connection.js";
 import { LocalStore } from "./local-store.js";
@@ -13,7 +15,7 @@ import type { SettingsField, SettingsValidationErrors } from "./settings-validat
 import type { ConflictHistoryEntry, ConflictRecord } from "./local-store.js";
 import { statusPresentation } from "./status-presentation.js";
 import { compileScope, previewScope, sanitizeScopeSettings } from "./sync-scope.js";
-import { randomColor, sanitizeCollaboration, validateCollaboration, type CollaborationSettings } from "./collaboration.js";
+import { randomColor, sanitizeCollaboration, sharedS3Configured, validateCollaboration, type CollaborationSettings } from "./collaboration.js";
 import { isInsideFolder, normalizeSharedFolder, SharedFolderSession } from "./shared-folder.js";
 import { draftFor, validateDraft, type AdvancedUpdate, type CollaborationUpdate, type ConflictComparison, type EasySyncSettings,
   type ScopeUpdate, type SettingsApplyResult, type SettingsDraft, type SettingsHost, type SettingsSection } from "./settings/model.js";
@@ -210,6 +212,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     });
     this.registerEditorExtension(liveEditorExtension());
     this.setupLiveEditing();
+    this.setupCollaboratorsView();
     this.registerEditorExtension(EditorView.updateListener.of((update) => {
       if (!update.docChanged || (!this.engine && !this.shared)) return;
       const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
@@ -410,16 +413,63 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     return this.shared?.status;
   }
 
+  get sharedMemberCount(): number | undefined {
+    return this.shared?.members().length;
+  }
+
   get sharedMember(): string | undefined {
     return this.shared?.member;
   }
 
   private liveEditors?: LiveEditors;
 
+  private collaboratorsViews(): CollaboratorsView[] {
+    return this.app.workspace.getLeavesOfType(COLLABORATORS_VIEW_TYPE).flatMap((leaf) => leaf.view instanceof CollaboratorsView ? [leaf.view] : []);
+  }
+
+  private refreshCollaborators(): void {
+    for (const view of this.collaboratorsViews()) view.render();
+  }
+
+  /** The right-sidebar list of everyone in the shared folder, including you. */
+  private setupCollaboratorsView(): void {
+    this.registerView(COLLABORATORS_VIEW_TYPE, (leaf: WorkspaceLeaf) => new CollaboratorsView(leaf, {
+      members: () => this.config.collaboration.enabled ? this.shared?.members() ?? [] : [],
+      state: () => {
+        const fact = sharedFact(this.shared?.status, this.config.collaboration.enabled);
+        return { enabled: this.config.collaboration.enabled, label: fact.value };
+      },
+      openNote: (path) => {
+        const folder = this.shared?.folder;
+        if (folder) void this.app.workspace.openLinkText(`${folder}/${path}`, "", false);
+      },
+      openSettings: () => { this.openStatusOverview(); void this.settingsTab?.openSection("collaboration"); },
+    }));
+    this.addCommand({ id: "show-collaborators", name: "Show collaborators", callback: () => { void this.showCollaborators(); } });
+    const syncActive = (): void => {
+      const file = this.app.workspace.getActiveFile();
+      this.shared?.setActiveNote(file?.path);
+    };
+    this.registerEvent(this.app.workspace.on("active-leaf-change", syncActive));
+    this.registerEvent(this.app.workspace.on("file-open", syncActive));
+  }
+
+  /** Opens the collaborators list in the right sidebar, or focuses it when it is already open. */
+  async showCollaborators(): Promise<void> {
+    const { workspace } = this.app;
+    let leaf: WorkspaceLeaf | null = workspace.getLeavesOfType(COLLABORATORS_VIEW_TYPE)[0] ?? null;
+    if (!leaf) {
+      leaf = workspace.getRightLeaf(false);
+      await leaf?.setViewState({ type: COLLABORATORS_VIEW_TYPE, active: true });
+    }
+    if (leaf) await workspace.revealLeaf(leaf);
+  }
+
   /** Binds editors of shared notes to live docs and shows who else has the active note open. */
   private setupLiveEditing(): void {
     const presence = this.addStatusBarItem();
     presence.classList?.add("flash-sync-presence");
+    presence.addEventListener?.("click", () => { void this.showCollaborators(); });
     const render = (peers: Peer[]): void => {
       if (typeof presence.empty !== "function") return;
       presence.empty();
@@ -468,16 +518,26 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
       this.settingsTab?.onApplied(this.config, "collaboration");
       return;
     }
+    let blob: BlobPort | undefined;
+    if (sharedS3Configured(collaboration)) {
+      try {
+        blob = await connectS3Blob({ endpoint: collaboration.s3Endpoint, bucket: collaboration.s3Bucket, region: collaboration.s3Region,
+          accessKeyId: collaboration.s3AccessKeyId, secretKeySecretKey: collaboration.s3SecretKeySecretKey }, this.app.secretStorage);
+      } catch (error) { this.logger.error("shared.s3_config_failed", error); }
+    }
     const session = new SharedFolderSession({
+      blob,
       settings: collaboration, deviceId: this.config.deviceId, vault: new ObsidianMarkdownVault(this.app), inlineLimit: this.config.inlineLimit,
       connect: (config, status) => connectVault(config, { getSecret: async (key) => this.app.secretStorage.getSecret(key) },
         (options, bucket, sessionStatus) => connectExistingNatsBucket(options, bucket, sessionStatus, this.logger), status),
       openStore: (name) => LocalStore.open(name),
       onOfflineConflict: (path, versions) => this.keepOfflineChanges(path, versions),
       logger: this.logger,
-      onChange: () => { this.settingsTab?.onSharedStatus(); void this.liveEditors?.refresh(); },
+      onChange: () => { this.settingsTab?.onSharedStatus(); void this.liveEditors?.refresh(); this.refreshCollaborators(); },
+      onRosterChange: () => this.refreshCollaborators(),
     });
     this.shared = session;
+    session.setActiveNote(this.app.workspace.getActiveFile()?.path);
     this.settingsTab?.onApplied(this.config, "collaboration");
     await session.start();
   }
@@ -492,18 +552,24 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
       }
       if (!candidate.color) candidate.color = randomColor();
       const hasPassword = Boolean(update.password || (candidate.passwordSecretKey && this.app.secretStorage.getSecret(candidate.passwordSecretKey)));
-      const errors = validateCollaboration(candidate, hasPassword, previous.vaultId);
+      const hasS3Secret = Boolean(update.s3Secret || (candidate.s3SecretKeySecretKey && this.app.secretStorage.getSecret(candidate.s3SecretKeySecretKey)));
+      if (!candidate.s3Endpoint && !candidate.s3Bucket && !candidate.s3AccessKeyId && !update.s3Secret) candidate.s3SecretKeySecretKey = "";
+      const errors = validateCollaboration(candidate, hasPassword, previous.vaultId, hasS3Secret);
       if (Object.keys(errors).length) return { kind: "validation-error", errors };
       try {
         if (update.password) {
           candidate.passwordSecretKey = `${PLUGIN_ID}-shared-${crypto.randomUUID()}`;
           this.app.secretStorage.setSecret(candidate.passwordSecretKey, update.password);
         }
+        if (update.s3Secret) {
+          candidate.s3SecretKeySecretKey = `${PLUGIN_ID}-shared-s3-${crypto.randomUUID()}`;
+          this.app.secretStorage.setSecret(candidate.s3SecretKeySecretKey, update.s3Secret);
+        }
         const next: EasySyncSettings = { ...previous, collaboration: candidate };
         await this.saveData(next);
         this.config = next;
       } catch (error) {
-        return { kind: "persistence-error", message: this.safeDiagnostic(error, [update.password ?? ""]) };
+        return { kind: "persistence-error", message: this.safeDiagnostic(error, [update.password ?? "", update.s3Secret ?? ""]) };
       }
       if (this.engine) {
         const engine = this.engine;

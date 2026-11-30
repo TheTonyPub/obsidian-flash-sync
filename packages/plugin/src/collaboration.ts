@@ -11,10 +11,17 @@ export interface CollaborationSettings {
   passwordSecretKey: string;
   displayName: string;
   color: string;
+  /** Optional S3 only for the shared folder; the personal S3 is never reused. Empty endpoint means off. */
+  s3Endpoint: string;
+  s3Bucket: string;
+  s3Region: string;
+  s3AccessKeyId: string;
+  s3SecretKeySecretKey: string;
 }
 
 export const DEFAULT_COLLABORATION: CollaborationSettings = {
   enabled: false, folder: "", vaultId: "", server: "", username: "", passwordSecretKey: "", displayName: "", color: "",
+  s3Endpoint: "", s3Bucket: "", s3Region: "", s3AccessKeyId: "", s3SecretKeySecretKey: "",
 };
 
 /** Cursor colors that read on light and dark themes and stay distinct from each other. */
@@ -49,14 +56,17 @@ export function sanitizeCollaboration(value: unknown): CollaborationSettings {
     folder: text("folder"), vaultId: text("vaultId"), server: text("server"), username: text("username"),
     passwordSecretKey: text("passwordSecretKey"), displayName: text("displayName").slice(0, 40),
     color: colorPattern.test(color) ? color.toLowerCase() : "",
+    s3Endpoint: text("s3Endpoint"), s3Bucket: text("s3Bucket"), s3Region: text("s3Region"), s3AccessKeyId: text("s3AccessKeyId"),
+    s3SecretKeySecretKey: text("s3SecretKeySecretKey"),
   };
 }
 
-export type CollaborationField = "folder" | "vaultId" | "server" | "username" | "password" | "displayName" | "color";
+export type CollaborationField = "folder" | "vaultId" | "server" | "username" | "password" | "displayName" | "color"
+  | "s3Endpoint" | "s3Bucket" | "s3Region" | "s3AccessKeyId" | "s3Secret";
 export type CollaborationErrors = Partial<Record<CollaborationField, string>>;
 
 /** Validation for enabling the shared folder; disabled settings are always valid. */
-export function validateCollaboration(settings: CollaborationSettings, hasPassword: boolean, personalVaultId: string): CollaborationErrors {
+export function validateCollaboration(settings: CollaborationSettings, hasPassword: boolean, personalVaultId: string, hasS3Secret = false): CollaborationErrors {
   const errors: CollaborationErrors = {};
   if (!settings.enabled) return errors;
   try { normalizeSharedFolder(settings.folder); }
@@ -67,7 +77,22 @@ export function validateCollaboration(settings: CollaborationSettings, hasPasswo
   if (!settings.username.trim()) errors.username = "Enter your member login.";
   if (!hasPassword) errors.password = "Enter your member password.";
   if (settings.color && !colorPattern.test(settings.color)) errors.color = "Use a color like #0090ff.";
+  const s3Started = Boolean(settings.s3Endpoint || settings.s3Bucket || settings.s3AccessKeyId || hasS3Secret);
+  if (s3Started) {
+    let secure = false;
+    try { const url = new URL(settings.s3Endpoint); secure = url.protocol === "https:" && !url.username && !url.password; } catch { /* reported below */ }
+    if (!secure) errors.s3Endpoint = "Enter an HTTPS endpoint without embedded credentials.";
+    if (!settings.s3Bucket.trim()) errors.s3Bucket = "Bucket is required.";
+    if (!settings.s3Region.trim()) errors.s3Region = "Region is required.";
+    if (!settings.s3AccessKeyId.trim()) errors.s3AccessKeyId = "Access key ID is required.";
+    if (!hasS3Secret) errors.s3Secret = "Secret access key is required.";
+  }
   return errors;
+}
+
+/** True when the shared folder has its own S3 configured. */
+export function sharedS3Configured(settings: CollaborationSettings): boolean {
+  return Boolean(settings.s3Endpoint && settings.s3Bucket && settings.s3Region && settings.s3AccessKeyId && settings.s3SecretKeySecretKey);
 }
 
 /** Name shown next to the cursor: the chosen display name, else the member, else the login. */

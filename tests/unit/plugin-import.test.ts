@@ -27,7 +27,7 @@ function createApp() {
     setSecret: vi.fn((key: string, value: string) => { secrets.set(key, value); }),
     deleteSecret: vi.fn((key: string) => { secrets.delete(key); }),
   };
-  return { secretStorage, app: { secretStorage } };
+  return { secretStorage, app: { secretStorage, workspace: { getActiveFile: () => null, getLeavesOfType: () => [] } } };
 }
 
 function configure(plugin: EasySyncPlugin, boundVaultId = "") {
