@@ -237,10 +237,13 @@ export class LiveDoc {
   async close(): Promise<void> {
     if (this.closed) return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
     await this.flush().catch(() => {});
-    if (this.online) await this.materialize();
+    if (this.online) await this.materialize().catch(() => false);
     await this.flush().catch(() => {});
     this.closed = true;
+    if (this.batchTimer) clearTimeout(this.batchTimer);
+    this.batchTimer = undefined;
     await this.cache();
     this.transport.stop();
     this.listeners.clear();
@@ -253,17 +256,34 @@ export class LiveDoc {
       const entry: LiveOutboxEntry = { id: crypto.randomUUID(), fileId: this.fileId, update, createdAt: Date.now() };
       this.persistChain = this.persistChain.then(() => this.options.store.queueLive(entry))
         .catch((error: unknown) => this.options.logger?.error("live.persist_failed", error));
-      if (!this.batchTimer) this.batchTimer = setTimeout(() => { this.batchTimer = undefined; void this.flush(); }, this.options.batchMs ?? 50);
+      if (!this.batchTimer) this.batchTimer = setTimeout(() => { this.batchTimer = undefined; this.background(this.flush()); }, this.options.batchMs ?? 50);
     }
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
-      if (!this.closed && this.online && (this.options.isLeader?.() ?? true)) void this.materialize();
+      if (!this.closed && this.online && (this.options.isLeader?.() ?? true)) this.background(this.materialize());
     }, this.options.idleMs ?? 1_500);
     for (const listener of this.listeners) listener();
   }
 
+  /**
+   * Timer-driven work runs detached from any caller. It may still be in flight when the
+   * session shuts down and closes the local database, so its failures are logged here
+   * instead of surfacing as unhandled rejections; queued updates stay in the outbox.
+   */
+  private background(work: Promise<unknown>): void {
+    work.catch((error: unknown) => {
+      if (this.closed || this.storeClosed(error)) this.options.logger?.debug("live.background_after_close", { reason: String(error) });
+      else this.options.logger?.error("live.background_failed", error);
+    });
+  }
+
+  private storeClosed(error: unknown): boolean {
+    return error instanceof Error && error.name === "InvalidStateError";
+  }
+
   private async flushOnce(): Promise<void> {
+    if (this.closed) return;
     await this.persistChain;
     const pending = await this.options.store.liveOutbox(this.fileId);
     if (!pending.length || !this.online) return;

@@ -8,19 +8,23 @@ import { LivePortDouble, SubjectBusDouble } from "../doubles/live.js";
 
 const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 60) + 20));
 const stores: LocalStore[] = [];
+const docs: LiveDoc[] = [];
 
 async function client(kv: NatsKvDouble, options: { name?: string; leader?: boolean; materialized?: string[]; conflicts?: unknown[] } = {}) {
   const store = await LocalStore.open(options.name ?? `live-${crypto.randomUUID()}`, indexedDBDouble.indexedDB);
   stores.push(store);
   const port = new LivePortDouble(kv, new SubjectBusDouble());
   const written = options.materialized ?? [];
-  const doc = new LiveDoc({ fileId: "note", port, store, isLeader: () => options.leader ?? true, batchMs: 5, idleMs: 40,
+  const doc: LiveDoc = new LiveDoc({ fileId: "note", port, store, isLeader: () => options.leader ?? true, batchMs: 5, idleMs: 40,
     materialize: async (text) => { written.push(text); return 100 + written.length; },
     onOfflineConflict: (versions) => { options.conflicts?.push(versions); } });
+  docs.push(doc);
   return { doc, port, store, written, text: () => doc.text.toString(), type: (next: string) => applyTextChange(doc.text, next) };
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Close docs before their stores, as the shared session does.
+  for (const doc of docs.splice(0)) await doc.close().catch(() => {});
   for (const store of stores.splice(0)) store.close();
 });
 
@@ -168,5 +172,20 @@ describe("live doc", () => {
     await settle(100);
     expect(anna.text()).toBe("anna\na\nb\nc\nboris\n");
     expect(conflicts).toEqual([]);
+  });
+
+  it("logs instead of failing unhandled when the local database closes under a pending batch", async () => {
+    const kv = new NatsKvDouble();
+    const errors: unknown[] = [];
+    const store = await LocalStore.open(`live-closed-${crypto.randomUUID()}`, indexedDBDouble.indexedDB);
+    const doc = new LiveDoc({ fileId: "note", port: new LivePortDouble(kv, new SubjectBusDouble()), store, batchMs: 20, idleMs: 20,
+      materialize: async () => 1, logger: { debug: () => {}, error: (_event: string, error: unknown) => errors.push(error) } as never });
+    await doc.open({ text: "base", revision: 1 });
+    doc.text.insert(4, " typed");
+    store.close();
+    await settle(100);
+    // Vitest fails the run on an unhandled rejection; reaching here means none escaped.
+    expect(errors.every((error) => (error as Error).name === "InvalidStateError")).toBe(true);
+    await doc.close();
   });
 });
