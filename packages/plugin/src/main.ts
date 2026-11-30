@@ -13,7 +13,7 @@ import type { SettingsField, SettingsValidationErrors } from "./settings-validat
 import type { ConflictHistoryEntry, ConflictRecord } from "./local-store.js";
 import { statusPresentation } from "./status-presentation.js";
 import { compileScope, previewScope, sanitizeScopeSettings } from "./sync-scope.js";
-import { defaultColor, sanitizeCollaboration, validateCollaboration, type CollaborationSettings } from "./collaboration.js";
+import { randomColor, sanitizeCollaboration, validateCollaboration, type CollaborationSettings } from "./collaboration.js";
 import { isInsideFolder, normalizeSharedFolder, SharedFolderSession } from "./shared-folder.js";
 import { draftFor, validateDraft, type AdvancedUpdate, type CollaborationUpdate, type ConflictComparison, type EasySyncSettings,
   type ScopeUpdate, type SettingsApplyResult, type SettingsDraft, type SettingsHost, type SettingsSection } from "./settings/model.js";
@@ -456,6 +456,11 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     const previous = this.shared;
     this.shared = undefined;
     await previous?.stop();
+    if (this.config.collaboration.enabled && !this.config.collaboration.color) {
+      // Keep the random color, so other members see the same one after every restart.
+      this.config = { ...this.config, collaboration: { ...this.config.collaboration, color: randomColor() } };
+      await this.saveSettings().catch((error: unknown) => this.logger.error("settings.save_failed", error));
+    }
     const collaboration = this.config.collaboration;
     const hasPassword = Boolean(collaboration.passwordSecretKey && this.app.secretStorage.getSecret(collaboration.passwordSecretKey));
     if (!collaboration.enabled || Object.keys(validateCollaboration(collaboration, hasPassword, this.config.vaultId)).length) {
@@ -483,7 +488,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
       if (candidate.enabled && candidate.folder) {
         try { candidate.folder = normalizeSharedFolder(candidate.folder); } catch { /* reported by validation */ }
       }
-      if (!candidate.color) candidate.color = defaultColor(candidate.displayName || candidate.username || this.config.deviceId);
+      if (!candidate.color) candidate.color = randomColor();
       const hasPassword = Boolean(update.password || (candidate.passwordSecretKey && this.app.secretStorage.getSecret(candidate.passwordSecretKey)));
       const errors = validateCollaboration(candidate, hasPassword, previous.vaultId);
       if (Object.keys(errors).length) return { kind: "validation-error", errors };

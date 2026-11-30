@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { decodeRecord } from "../../packages/protocol/src/index.js";
 import { LocalStore } from "../../packages/plugin/src/local-store.js";
-import { defaultColor, memberFromUsername, presenceName, sanitizeCollaboration, validateCollaboration,
+import { CURSOR_COLORS, memberFromUsername, randomColor, presenceName, sanitizeCollaboration, validateCollaboration,
   type CollaborationSettings } from "../../packages/plugin/src/collaboration.js";
 import { SharedFolderSession } from "../../packages/plugin/src/shared-folder.js";
 import { indexedDBDouble, NatsKvDouble, VaultDouble } from "../doubles/index.js";
@@ -14,12 +14,15 @@ const settings = (patch: Partial<CollaborationSettings> = {}): CollaborationSett
 const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("collaboration settings", () => {
-  it("derives the member, a stable color and the presence name", () => {
+  it("derives the member, a palette color and the presence name", () => {
     expect(memberFromUsername("fos-vault-team@anna", "team")).toBe("anna");
     expect(memberFromUsername("fos-vault-team", "team")).toBeUndefined();
     expect(memberFromUsername("fos-vault-other@anna", "team")).toBeUndefined();
-    expect(defaultColor("anna")).toBe(defaultColor("anna"));
-    expect(defaultColor("anna")).toMatch(/^#[0-9a-f]{6}$/);
+    expect(CURSOR_COLORS.length).toBeGreaterThanOrEqual(16);
+    expect(new Set(CURSOR_COLORS).size).toBe(CURSOR_COLORS.length);
+    expect(randomColor(() => 0)).toBe(CURSOR_COLORS[0]);
+    expect(randomColor(() => 0.9999)).toBe(CURSOR_COLORS[CURSOR_COLORS.length - 1]);
+    expect(CURSOR_COLORS).toContain(randomColor());
     expect(presenceName(settings())).toBe("anna");
     expect(presenceName(settings({ displayName: "Anna K." }))).toBe("Anna K.");
   });

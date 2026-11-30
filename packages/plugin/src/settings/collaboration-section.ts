@@ -1,5 +1,5 @@
 import { Notice, Setting } from "obsidian";
-import { CURSOR_COLORS, defaultColor, presenceName, type CollaborationErrors, type CollaborationField } from "../collaboration.js";
+import { CURSOR_COLORS, presenceName, type CollaborationErrors, type CollaborationField } from "../collaboration.js";
 import type { SyncStatus } from "../connection.js";
 import { button, groupHeading, icon, statusPill, withDisabled, type SectionContext } from "./dom.js";
 import type { CollaborationUpdate } from "./model.js";
@@ -12,7 +12,7 @@ const FIELD_HELP: Record<CollaborationField, string> = {
   username: "Your member login, like fos-vault-team@anna.",
   password: "Kept in Obsidian's keychain, never in plugin settings.",
   displayName: "Shown next to your cursor. Defaults to your member name.",
-  color: "Your cursor color for other members.",
+  color: "Your cursor color for other members. If you don't pick one, a random color is chosen when you save.",
 };
 
 /** Plain-language state of the shared folder session. */
@@ -73,17 +73,34 @@ export class CollaborationSection {
     const you = panel.createDiv({ cls: "flash-sync-card" });
     this.text(you, "displayName", "Display name", String(value("displayName") ?? ""), presenceName(saved) || "Anna");
     const colorRow = new Setting(you).setName("Cursor color").setDesc(FIELD_HELP.color);
-    const current = String(value("color") || defaultColor(presenceName(saved) || this.ctx.host.config.deviceId));
+    const current = String(value("color") ?? "");
+    // Plain elements, not buttons: mobile themes restyle buttons and would hide the colors.
     const swatches = colorRow.controlEl.createDiv({ cls: "flash-sync-swatches", attr: { role: "radiogroup", "aria-label": "Cursor color" } });
-    for (const color of CURSOR_COLORS) {
-      const swatch = swatches.createEl("button", { cls: "flash-sync-swatch", attr: { type: "button", role: "radio",
-        "aria-label": color, "aria-checked": String(color === current) } });
-      swatch.setAttribute("style", `--flash-sync-swatch: ${color}`);
-      swatch.addEventListener("click", () => {
-        this.draft.color = color;
-        for (const other of Array.from(swatches.children)) other.setAttribute("aria-checked", String(other === swatch));
+    const all: HTMLElement[] = [];
+    const select = (swatch: HTMLElement, color: string): void => {
+      this.draft.color = color;
+      for (const other of all) {
+        other.setAttribute("aria-checked", String(other === swatch));
+        other.tabIndex = other === swatch ? 0 : -1;
+      }
+    };
+    CURSOR_COLORS.forEach((color, index) => {
+      const checked = color === current;
+      const swatch = swatches.createDiv({ cls: "flash-sync-swatch", attr: { role: "radio", tabindex: checked || (!current && index === 0) ? "0" : "-1",
+        "aria-label": color, "aria-checked": String(checked) } });
+      swatch.setAttribute("style", `--flash-sync-swatch: ${color}; background-color: ${color}`);
+      swatch.addEventListener("click", () => select(swatch, color));
+      swatch.addEventListener("keydown", (event: KeyboardEvent) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(swatch, color); return; }
+        if (!step) return;
+        event.preventDefault();
+        const next = (index + step + CURSOR_COLORS.length) % CURSOR_COLORS.length;
+        all[next]!.focus();
+        select(all[next]!, CURSOR_COLORS[next]!);
       });
-    }
+      all.push(swatch);
+    });
     this.rows.set("color", { row: colorRow });
 
     const actions = panel.createDiv({ cls: "flash-sync-modal-actions" });

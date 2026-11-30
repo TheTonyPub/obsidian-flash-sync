@@ -983,31 +983,64 @@ body.is-mobile .modal.flash-sync-sheet {
   display: none;
 }
 
-/* Collaboration: cursor color picker. Swatch colors are member identities, not theme colors. */
-.flash-sync-swatches {
-  display: flex;
-  flex-wrap: wrap;
+/* Collaboration: cursor color picker. Swatch colors are member identities, not theme colors.
+   Swatches are plain elements with doubled class selectors so mobile button and setting styles do not apply. */
+.flash-sync-swatches.flash-sync-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 28px);
   gap: var(--size-4-2);
+  justify-content: end;
 }
 
-.flash-sync-swatch {
-  width: 24px;
-  height: 24px;
+.is-mobile .flash-sync-swatches.flash-sync-swatches {
+  justify-content: start;
+  width: 100%;
+}
+
+.flash-sync-swatches .flash-sync-swatch {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
   padding: 0;
   border-radius: 50%;
   background-color: var(--flash-sync-swatch);
   border: 2px solid transparent;
   box-shadow: none;
+  cursor: pointer;
 }
 
-.flash-sync-swatch[aria-checked="true"] {
+.flash-sync-swatches .flash-sync-swatch[aria-checked="true"] {
   border-color: var(--text-normal);
   outline: 2px solid var(--background-primary);
   outline-offset: -4px;
 }
 
-.flash-sync-swatch:focus-visible {
+.flash-sync-swatches .flash-sync-swatch:focus-visible {
   box-shadow: 0 0 0 2px var(--interactive-accent);
+}
+
+/* Live editing: other members' cursors always show their name, not only on hover. */
+.cm-editor .cm-ySelectionCaret > .cm-ySelectionInfo {
+  opacity: 1;
+  top: -1.4em;
+  padding: 0 var(--size-4-1);
+  border-radius: var(--radius-s);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  line-height: 1.4;
+  color: #fff;
+  text-shadow: 0 0 2px rgb(0 0 0 / 50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.cm-editor .cm-ySelectionCaret > .cm-ySelectionCaretDot {
+  display: none;
+}
+
+.cm-editor .cm-ySelectionCaret {
+  border-left-width: 2px;
 }
 
 /* Live editing: who else has the active note open. Dot colors are member identities. */

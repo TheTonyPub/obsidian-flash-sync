@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Platform } from "obsidian";
 import { decryptTransfer, encryptTransfer, type TransferConfig } from "../../packages/plugin/src/config-transfer.js";
+import { CURSOR_COLORS } from "../../packages/plugin/src/collaboration.js";
 
 const ui = vi.hoisted(() => {
   interface FakeApp {
@@ -1233,7 +1234,11 @@ describe("Collaboration section", () => {
     }
     expect(hasButton(panel, "Paste invitation")).toBe(true);
     expect(byClass(panel, "flash-sync-group-status").textContent).toContain("Off");
-    expect(descendants(panel).filter((element) => element.classes.includes("flash-sync-swatch"))).toHaveLength(8);
+    const swatches = descendants(panel).filter((element) => element.classes.includes("flash-sync-swatch"));
+    expect(swatches).toHaveLength(16);
+    // Mobile themes restyle buttons and hid the colors, so swatches are plain radios with an inline color.
+    expect(swatches.every((swatch) => swatch.getAttribute("role") === "radio" && /background-color: #[0-9a-f]{6}/.test(swatch.getAttribute("style") ?? ""))).toBe(true);
+    expect(swatches.every((swatch) => swatch.getAttribute("aria-checked") === "false")).toBe(true);
   });
 
   it("explains missing fields instead of saving", async () => {
@@ -1263,9 +1268,23 @@ describe("Collaboration section", () => {
     await vi.waitFor(() => expect(plugin.config.collaboration.enabled).toBe(true));
     const saved = plugin.config.collaboration;
     expect(saved).toMatchObject({ folder: "Team", vaultId: "team", username: "fos-vault-team@anna" });
-    expect(saved.color).toMatch(/^#[0-9a-f]{6}$/);
+    expect(CURSOR_COLORS).toContain(saved.color);
     expect(JSON.stringify(plugin.config)).not.toContain("member-secret");
     expect(secrets.get(saved.passwordSecretKey)).toBe("member-secret");
     await (plugin as unknown as { shared?: { stop(): Promise<void> } }).shared?.stop();
+  });
+
+  it("saves the cursor color picked with a click or the arrow keys", async () => {
+    stubClipboard();
+    const { plugin, tab } = await createConfiguredPlugin();
+    const panel = openCollaboration(tab);
+    const swatches = () => descendants(panelOf(tab)).filter((element) => element.classes.includes("flash-sync-swatch"));
+    swatches()[2]!.click();
+    expect(swatches()[2]!.getAttribute("aria-checked")).toBe("true");
+    swatches()[2]!.dispatch("keydown", { key: "ArrowRight", preventDefault: () => {} });
+    expect(swatches()[3]!.getAttribute("aria-checked")).toBe("true");
+    expect(swatches()[2]!.getAttribute("aria-checked")).toBe("false");
+    findButton(panel, "Save and connect").click();
+    await vi.waitFor(() => expect(plugin.config.collaboration.color).toBe(CURSOR_COLORS[3]));
   });
 });

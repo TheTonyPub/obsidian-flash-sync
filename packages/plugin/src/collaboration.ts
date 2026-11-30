@@ -17,17 +17,18 @@ export const DEFAULT_COLLABORATION: CollaborationSettings = {
   enabled: false, folder: "", vaultId: "", server: "", username: "", passwordSecretKey: "", displayName: "", color: "",
 };
 
-/** Cursor colors that read on light and dark themes. */
-export const CURSOR_COLORS = ["#e5484d", "#f76b15", "#ffb224", "#30a46c", "#12a594", "#0090ff", "#6e56cf", "#d6409f"] as const;
+/** Cursor colors that read on light and dark themes and stay distinct from each other. */
+export const CURSOR_COLORS = [
+  "#e5484d", "#f76b15", "#ffb224", "#bf8700", "#5e9c1a", "#30a46c", "#12a594", "#05a2c2",
+  "#0090ff", "#3e63dd", "#6e56cf", "#8e4ec6", "#ab4aba", "#d6409f", "#e93d82", "#a18072",
+] as const;
 
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const vaultIdPattern = /^[A-Za-z0-9_-]+$/;
 
-/** Stable default color, so the same member keeps a color across devices. */
-export function defaultColor(name: string): string {
-  let hash = 0;
-  for (const character of name) hash = (hash * 31 + character.codePointAt(0)!) >>> 0;
-  return CURSOR_COLORS[hash % CURSOR_COLORS.length]!;
+/** A random palette color for members who do not pick one; it is saved, so it stays the same afterwards. */
+export function randomColor(random: () => number = Math.random): string {
+  return CURSOR_COLORS[Math.min(CURSOR_COLORS.length - 1, Math.floor(random() * CURSOR_COLORS.length))]!;
 }
 
 /** The member part of `fos-vault-<vaultId>@<member>`; undefined for the vault's own user. */

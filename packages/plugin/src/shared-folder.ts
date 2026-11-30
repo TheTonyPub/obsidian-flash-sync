@@ -1,6 +1,6 @@
 import { normalizePath } from "@flash-osidian-sync/protocol";
 import type { CollaborationSettings } from "./collaboration.js";
-import { defaultColor, memberFromUsername, presenceName } from "./collaboration.js";
+import { memberFromUsername, presenceName, randomColor } from "./collaboration.js";
 import { CONFLICT_REVIEW_FOLDER } from "./conflict-review-note.js";
 import { SyncStatus, type KvPort, type VaultConnectionConfig } from "./connection.js";
 import { errorSummary, type PluginLogger } from "./diagnostics.js";
@@ -247,7 +247,7 @@ export class SharedFolderSession {
       const port = kv.livePort?.(settings.vaultId);
       const name = presenceName(settings) || deviceId;
       const live = port ? new LiveCollaboration({ vaultId: settings.vaultId, deviceId, member: this.member, port, kv, store,
-        user: { name, color: settings.color || defaultColor(name) }, inlineLimit: this.options.inlineLimit, logger: this.options.logger,
+        user: { name, color: settings.color || randomColor() }, inlineLimit: this.options.inlineLimit, logger: this.options.logger,
         batchMs: this.options.live?.batchMs, idleMs: this.options.live?.idleMs }) : undefined;
       this.live = live;
       const engine = new MarkdownSyncEngine({ deviceId, member: this.member, vaultId: settings.vaultId,

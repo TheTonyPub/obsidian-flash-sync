@@ -97,7 +97,7 @@ Several people can work in one folder of their vaults. The folder syncs with a s
 
 1. The server administrator creates the shared vault once and adds one member per person, for example `sudo fos vault add --vault-id team --member anna`. Each member gets their own login (`fos-vault-team@anna`), password and invitation link or QR code. See [Shared vaults and members](docs/fos-usage.md#shared-vaults-and-members).
 2. Each person opens their invitation link, or selects **Settings → Collaboration → Paste invitation**, chooses a folder such as `Team`, and selects **Join and connect**. The folder name may differ between people; the contents are the same.
-3. Under **Collaboration**, each person can set a display name and a cursor color.
+3. Under **Collaboration**, each person can set a display name and pick one of 16 cursor colors. Anyone who doesn't pick one gets a random color, which is then kept.
 
 How it behaves:
 
@@ -108,7 +108,7 @@ How it behaves:
 
 ### Edit the same note at the same time
 
-When several members have the same Markdown note open, their typing merges as they type, like in an online document editor. Each editor shows the other members' cursors and selections with their display names and colors, and the status bar lists who else has the note open. Nobody gets a conflict copy for typing at the same time.
+When several members have the same Markdown note open, their typing merges as they type, like in an online document editor. Each editor shows the other members' cursors and selections in their colors, with the display name always shown above each cursor, and the status bar lists who else has the note open. Nobody gets a conflict copy for typing at the same time.
 
 - Undo reverts only your own typing.
 - A member who closes the note or goes offline disappears from the others within 30 seconds. Cursors and presence are sent live and never stored.
