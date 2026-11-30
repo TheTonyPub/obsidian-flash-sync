@@ -52,6 +52,7 @@ layout, hierarchy, copy and states. Where they differ, the spec wins.
 ## Pending captures
 
 - `collaborative-spaces`: the Collaboration tab (shared folder card, "How others see you" with cursor color swatches) and the member invitation preview in the import modal have no reference PNG or `.dc.html` source yet; the captures are pending. Swatch colors are member identities and intentionally fixed hex values; every other color follows theme variables.
+- `live-collaborative-editing`: the status-bar presence list (colored dot and name per member, at most five then `+N`, hidden when you are alone) and remote cursors drawn by `y-codemirror.next` have no reference capture yet; the captures are pending. Dot and cursor colors are the members' chosen colors; text and spacing follow theme variables.
 - `sync-scope-rules`: the Sync scope group in Advanced and the "held by sync scope" line in Sync have no reference PNG or `.dc.html` source yet; the captures are pending.
 
 ## Updating

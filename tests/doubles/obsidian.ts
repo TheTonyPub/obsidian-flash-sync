@@ -13,6 +13,7 @@ export class Plugin {
   registerObsidianProtocolHandler(): void {}
   registerEditorExtension(): void {}
   registerDomEvent(): void {}
+  registerEvent(): void {}
 }
 
 export class PluginSettingTab {

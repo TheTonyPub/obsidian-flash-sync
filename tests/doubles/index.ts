@@ -68,6 +68,7 @@ export class NatsKvDouble {
   private revision = 0;
   private readonly entries = new Map<string, { value: Uint8Array; revision: number }>();
   private readonly listeners = new Set<(key: string, value: Uint8Array, revision: number) => void>();
+  private readonly changeListeners = new Set<(key: string, value: Uint8Array | undefined, revision: number) => void>();
 
   get(key: string): { value: Uint8Array; revision: number } | null {
     const entry = this.entries.get(key);
@@ -85,7 +86,24 @@ export class NatsKvDouble {
     const revision = ++this.revision;
     this.entries.set(key, { value: value.slice(), revision });
     for (const listener of this.listeners) listener(key, value.slice(), revision);
+    for (const listener of this.changeListeners) listener(key, value.slice(), revision);
     return revision;
+  }
+
+  /** Removes a key; only change listeners hear it, like a NATS purge marker. */
+  purge(key: string): void {
+    if (!this.entries.delete(key)) return;
+    const revision = ++this.revision;
+    for (const listener of this.changeListeners) listener(key, undefined, revision);
+  }
+
+  keys(prefix: string): string[] {
+    return [...this.entries.keys()].filter((key) => key.startsWith(prefix));
+  }
+
+  onChange(listener: (key: string, value: Uint8Array | undefined, revision: number) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
   }
 
   create(key: string, value: Uint8Array): number {

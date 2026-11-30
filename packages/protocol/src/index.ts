@@ -8,6 +8,8 @@ export interface RecordOrigin {
   clientTime: number;
   /** Shared-vault member who published the record; display-only attribution. */
   member?: string;
+  /** True when the text was written from a live (Yjs) document, so live clients already hold it. */
+  live?: boolean;
 }
 
 export const MEMBER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -141,6 +143,7 @@ export function validateRecord(value: unknown): RemoteFileRecord {
   id(origin.operationId, "operationId");
   if (typeof origin.clientTime !== "number" || !Number.isFinite(origin.clientTime)) throw new Error("Invalid clientTime");
   if (origin.member !== undefined && (typeof origin.member !== "string" || !MEMBER_NAME_PATTERN.test(origin.member))) throw new Error("Invalid member");
+  if (origin.live !== undefined && typeof origin.live !== "boolean") throw new Error("Invalid live");
   if (record.basedOnRevision !== undefined) size(record.basedOnRevision, "basedOnRevision");
   if (record.deletion !== undefined) object(record.deletion);
 

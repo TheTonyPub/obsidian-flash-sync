@@ -1009,3 +1009,28 @@ body.is-mobile .modal.flash-sync-sheet {
 .flash-sync-swatch:focus-visible {
   box-shadow: 0 0 0 2px var(--interactive-accent);
 }
+
+/* Live editing: who else has the active note open. Dot colors are member identities. */
+.flash-sync-presence {
+  display: flex;
+  gap: var(--size-4-2);
+  align-items: center;
+}
+
+.flash-sync-presence[hidden] {
+  display: none;
+}
+
+.flash-sync-presence-peer::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: var(--size-4-1);
+  border-radius: 50%;
+  background-color: var(--flash-sync-peer);
+}
+
+.flash-sync-presence-more {
+  color: var(--text-muted);
+}

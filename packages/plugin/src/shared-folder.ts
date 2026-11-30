@@ -1,10 +1,11 @@
 import { normalizePath } from "@flash-osidian-sync/protocol";
 import type { CollaborationSettings } from "./collaboration.js";
-import { memberFromUsername } from "./collaboration.js";
+import { defaultColor, memberFromUsername, presenceName } from "./collaboration.js";
 import { CONFLICT_REVIEW_FOLDER } from "./conflict-review-note.js";
 import { SyncStatus, type KvPort, type VaultConnectionConfig } from "./connection.js";
 import { errorSummary, type PluginLogger } from "./diagnostics.js";
 import type { LocalStore } from "./local-store.js";
+import { LiveCollaboration, type LiveHandle } from "./live/live-collaboration.js";
 import { MarkdownSyncEngine, type MarkdownVault } from "./markdown-sync.js";
 import { PLUGIN_ID } from "./plugin-identity.js";
 
@@ -140,6 +141,8 @@ export interface SharedFolderSessionOptions {
   retryDelay?(attempt: number): number | undefined;
   /** Called after each state change, for status bars and settings. */
   onChange?(): void;
+  /** Live editing timings; tests shorten them. */
+  live?: { batchMs?: number; idleMs?: number };
 }
 
 const defaultRetryDelay = (attempt: number): number | undefined => attempt > 5 ? undefined : Math.min(1_000 * 2 ** (attempt - 1), 15_000);
@@ -159,6 +162,8 @@ export class SharedFolderSession {
   private retryTimer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private starting?: Promise<void>;
+  private live?: LiveCollaboration;
+  private generation = 0;
   private readonly unsubscribe: () => void;
 
   constructor(private readonly options: SharedFolderSessionOptions) {
@@ -171,6 +176,15 @@ export class SharedFolderSession {
   get remote(): KvPort | undefined { return this.engine ? this.kv : undefined; }
 
   get connected(): boolean { return Boolean(this.engine) && this.status.connected; }
+
+  /** Changes each time live editing state is rebuilt, so editors know to bind again. */
+  get liveGeneration(): number { return this.generation; }
+
+  /** Opens a shared note for live editing; undefined when live editing is unavailable for it. */
+  async openLive(localPath: string, editorText: string): Promise<LiveHandle | undefined> {
+    if (!this.ownsPath(localPath) || !this.live || !this.connected) return undefined;
+    return this.live.open(localPath.slice(this.folder.length + 1), editorText);
+  }
 
   ownsPath(localPath: string): boolean {
     return isInsideFolder(localPath, this.folder);
@@ -193,7 +207,11 @@ export class SharedFolderSession {
   /** A connectivity or resume signal: reconcile when live, otherwise start a fresh attempt series. */
   async resume(): Promise<void> {
     if (this.stopped) return;
-    if (this.engine && this.status.connected) { await this.engine.reconcile().catch((error: unknown) => this.fail(error, false)); return; }
+    if (this.engine && this.status.connected) {
+      await this.engine.reconcile().catch((error: unknown) => this.fail(error, false));
+      await this.live?.resume();
+      return;
+    }
     this.clearRetry();
     this.attempts = 0;
     await this.start();
@@ -226,12 +244,21 @@ export class SharedFolderSession {
       if (this.stopped) { await this.teardown(); return; }
       const store = await this.options.openStore(`${PLUGIN_ID}-${deviceId}-${settings.vaultId}-shared`);
       this.store = store;
+      const port = kv.livePort?.(settings.vaultId);
+      const name = presenceName(settings) || deviceId;
+      const live = port ? new LiveCollaboration({ vaultId: settings.vaultId, deviceId, member: this.member, port, kv, store,
+        user: { name, color: settings.color || defaultColor(name) }, inlineLimit: this.options.inlineLimit, logger: this.options.logger,
+        batchMs: this.options.live?.batchMs, idleMs: this.options.live?.idleMs }) : undefined;
+      this.live = live;
       const engine = new MarkdownSyncEngine({ deviceId, member: this.member, vaultId: settings.vaultId,
         vault: new PrefixedVault(this.options.vault, this.folder), store, kv, status: this.status,
-        inlineLimit: this.options.inlineLimit, logger: this.options.logger });
+        inlineLimit: this.options.inlineLimit, logger: this.options.logger,
+        live: live && { owns: (path) => live.owns(path), onRemoteText: (record, revision, previous) => live.onRemoteText(record, revision, previous) } });
       this.engine = engine;
       await engine.start();
       this.attempts = 0;
+      this.generation++;
+      this.status.refresh();
       this.options.logger?.debug("shared.connected", { vaultId: settings.vaultId });
     } catch (error) {
       await this.teardown();
@@ -266,6 +293,9 @@ export class SharedFolderSession {
   }
 
   private async teardown(): Promise<void> {
+    const live = this.live;
+    this.live = undefined;
+    if (live) { this.generation++; await live.close().catch(() => {}); }
     const engine = this.engine;
     this.engine = undefined;
     engine?.stop();

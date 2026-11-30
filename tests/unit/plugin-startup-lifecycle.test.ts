@@ -61,9 +61,12 @@ async function createLifecycle(settingsOverrides: Record<string, unknown> = {}) 
   const workspace = {
     onLayoutReady: vi.fn((callback: () => void) => { ready = callback; }),
     getActiveViewOfType: vi.fn(),
+    getLeavesOfType: vi.fn(() => []),
+    on: vi.fn(),
   };
   const app = {
     workspace,
+    vault: { on: vi.fn() },
     secretStorage: {
       getSecret: vi.fn((key: string) => secrets.get(key) ?? null),
       setSecret: vi.fn((key: string, value: string) => { secrets.set(key, value); }),

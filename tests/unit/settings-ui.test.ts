@@ -121,6 +121,7 @@ const ui = vi.hoisted(() => {
     registerObsidianProtocolHandler(): void {}
     registerEditorExtension(): void {}
     registerDomEvent(): void {}
+    registerEvent(): void {}
   }
 
   class FakePluginSettingTab {
@@ -274,8 +275,9 @@ async function createPlugin() {
   const app = {
     secretStorage: { getSecret: (key: string) => secrets.get(key) ?? null, setSecret: (key: string, value: string) => secrets.set(key, value) },
     setting: { open: vi.fn(), openTabById: vi.fn() },
-    workspace: { onLayoutReady: () => {}, getActiveViewOfType: () => null, openLinkText: vi.fn() },
+    workspace: { onLayoutReady: () => {}, getActiveViewOfType: () => null, openLinkText: vi.fn(), getLeavesOfType: () => [], on: vi.fn() },
     vault: {
+      on: vi.fn(),
       adapter: { exists: async () => false, read: async () => "" }, configDir: ".obsidian",
       getFiles: () => [{ path: "notes/a.md" }, { path: "code/app.md" }],
       getAbstractFileByPath: (path: string) => vaultEntries.has(path) ? {} : undefined,

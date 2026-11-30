@@ -42,6 +42,13 @@ export interface MarkdownSyncOptions {
   logger?: PluginLogger;
   /** Per-device sync scope; out-of-scope paths are never captured, applied or uploaded. */
   isInScope?: (path: string) => boolean;
+  /** Live editing: owned paths are neither captured nor written; their remote text goes to the live doc. */
+  live?: LiveFileHook;
+}
+
+export interface LiveFileHook {
+  owns(path: string): boolean;
+  onRemoteText(record: RemoteFileRecord, revision: number, previous?: string): void;
 }
 
 export function retryDelay(failures: number): number {
@@ -94,6 +101,10 @@ export class MarkdownSyncEngine {
     return this.options.member ?? this.options.deviceId;
   }
 
+  private isLive(path: string): boolean {
+    return this.options.live?.owns(path) ?? false;
+  }
+
   private inScope(path: string): boolean {
     return this.options.isInScope?.(path) ?? true;
   }
@@ -139,6 +150,7 @@ export class MarkdownSyncEngine {
           this.applyGuards.delete(path);
           return;
         }
+        if (this.isLive(path)) return;
         if (path.endsWith(".md")) this.scheduleCapture(path, new TextDecoder().decode(bytes));
         else void this.captureBytes(path, bytes).catch((error: unknown) => this.backgroundError("capture.failed", error));
       }).catch((error: unknown) => this.backgroundError("vault.read_failed", error));
@@ -179,7 +191,7 @@ export class MarkdownSyncEngine {
   }
 
   scheduleCapture(path: string, content: string): void {
-    if (this.stopped || isConflictReviewPath(path) || !this.inScope(path)) return;
+    if (this.stopped || isConflictReviewPath(path) || !this.inScope(path) || this.isLive(path)) return;
     const previous = this.timers.get(path);
     if (previous) clearTimeout(previous);
     const timer = setTimeout(() => {
@@ -190,7 +202,7 @@ export class MarkdownSyncEngine {
   }
 
   async capture(path: string, content: string): Promise<void> {
-    if (!this.inScope(path)) return;
+    if (!this.inScope(path) || this.isLive(path)) return;
     if (await this.isLocalOnlyArtifactPath(path)) return;
     const next = this.captureChain.catch(() => {}).then(() => this.captureOne(path, new TextEncoder().encode(content), content));
     this.captureChain = next;
@@ -1503,6 +1515,17 @@ export class MarkdownSyncEngine {
         }
       }
       await store.putFile(this.syncedIndex(record, revision));
+      return true;
+    }
+    if (current && !current.deleted && record.kind === "text" && record.content !== undefined && this.isLive(current.path) &&
+      (current.path === record.path || (vault.rename && !await vault.read(normalizePath(record.path))))) {
+      // The open live doc owns the editor and the disk; it merges or ignores this text. A rename keeps the editor's text.
+      if (current.path !== record.path) {
+        this.renameGuards.add(`${current.path}\0${record.path}`);
+        await vault.rename!(current.path, record.path);
+      }
+      await store.putFile(this.syncedIndex(record, revision));
+      this.options.live!.onRemoteText(record, revision, current.baseContent);
       return true;
     }
     ({ record, revision } = await this.resolveIncomingCollision(record, revision));

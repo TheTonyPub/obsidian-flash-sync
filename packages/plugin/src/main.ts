@@ -18,6 +18,9 @@ import { isInsideFolder, normalizeSharedFolder, SharedFolderSession } from "./sh
 import { draftFor, validateDraft, type AdvancedUpdate, type CollaborationUpdate, type ConflictComparison, type EasySyncSettings,
   type ScopeUpdate, type SettingsApplyResult, type SettingsDraft, type SettingsHost, type SettingsSection } from "./settings/model.js";
 import { EasySyncSettingTab } from "./settings/tab.js";
+import { liveEditorExtension, type BindableView } from "./live/editor-binding.js";
+import { LiveEditors } from "./live/live-editors.js";
+import type { Peer } from "./live/awareness.js";
 import { ImportConfigModal } from "./settings/transfer-modals.js";
 
 function validIncluded(path: string): boolean {
@@ -204,6 +207,8 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     }), (data) => {
       new ImportConfigModal(this.app, this, data).open();
     });
+    this.registerEditorExtension(liveEditorExtension());
+    this.setupLiveEditing();
     this.registerEditorExtension(EditorView.updateListener.of((update) => {
       if (!update.docChanged || (!this.engine && !this.shared)) return;
       const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
@@ -237,6 +242,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     this.status.retrying = false;
     await this.operationQueue;
     await this.disconnect();
+    await this.liveEditors?.dispose();
     await this.shared?.stop();
     this.shared = undefined;
   }
@@ -407,6 +413,44 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     return this.shared?.member;
   }
 
+  private liveEditors?: LiveEditors;
+
+  /** Binds editors of shared notes to live docs and shows who else has the active note open. */
+  private setupLiveEditing(): void {
+    const presence = this.addStatusBarItem();
+    presence.classList?.add("flash-sync-presence");
+    const render = (peers: Peer[]): void => {
+      if (typeof presence.empty !== "function") return;
+      presence.empty();
+      presence.toggleAttribute?.("hidden", peers.length === 0);
+      if (!peers.length) return;
+      presence.setAttribute("aria-label", `Also in this note: ${peers.map((peer) => peer.name).join(", ")}`);
+      for (const peer of peers.slice(0, 5)) {
+        const chip = presence.createSpan({ cls: "flash-sync-presence-peer", text: peer.name });
+        chip.setAttribute("style", `--flash-sync-peer: ${peer.color}`);
+      }
+      if (peers.length > 5) presence.createSpan({ cls: "flash-sync-presence-more", text: `+${peers.length - 5}` });
+    };
+    const editorOf = (view: MarkdownView): BindableView | undefined =>
+      (view.editor as unknown as { cm?: EditorView } | undefined)?.cm;
+    this.liveEditors = new LiveEditors({
+      source: () => this.shared,
+      editors: () => this.app.workspace.getLeavesOfType("markdown").flatMap((leaf) => {
+        const view = leaf.view instanceof MarkdownView ? leaf.view : undefined;
+        const editor = view && editorOf(view);
+        return view?.file && editor ? [{ path: view.file.path, view: editor }] : [];
+      }),
+      activeView: () => { const view = this.app.workspace.getActiveViewOfType(MarkdownView); return view ? editorOf(view) : undefined; },
+      onPresence: render,
+      logger: this.logger,
+    });
+    const refresh = (): void => { void this.liveEditors?.refresh(); };
+    this.registerEvent(this.app.workspace.on("layout-change", refresh));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", refresh));
+    this.registerEvent(this.app.workspace.on("file-open", refresh));
+    this.registerEvent(this.app.vault.on("rename", refresh));
+  }
+
   /** Stops any shared session and starts one for the saved settings when collaboration is enabled and valid. */
   private async restartShared(): Promise<void> {
     const previous = this.shared;
@@ -424,7 +468,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
         (options, bucket, sessionStatus) => connectExistingNatsBucket(options, bucket, sessionStatus, this.logger), status),
       openStore: (name) => LocalStore.open(name),
       logger: this.logger,
-      onChange: () => this.settingsTab?.onSharedStatus(),
+      onChange: () => { this.settingsTab?.onSharedStatus(); void this.liveEditors?.refresh(); },
     });
     this.shared = session;
     this.settingsTab?.onApplied(this.config, "collaboration");

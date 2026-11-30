@@ -7,25 +7,25 @@
 
 ## 1. Dependencies
 
-- [ ] 1.1 Add `yjs`, `y-protocols`, `y-codemirror.next`; mark `@codemirror/state` external in `build:plugin`. Done when: the plugin builds and the bundle does not include CodeMirror.
+- [x] 1.1 Add `yjs`, `y-protocols`, `y-codemirror.next`; mark `@codemirror/state` external in `build:plugin`. Done when: the plugin builds and the bundle does not include CodeMirror.
 
 ## 2. Core
 
-- [ ] 2.1 `live/text-diff.ts`: apply a text change to `Y.Text` as minimal inserts and deletes. Done when: unit tests cover insert, delete, replace and Unicode.
-- [ ] 2.2 `live/live-transport.ts`: batched puts to `y.<fileId>.u.*`, filtered watch, snapshot CAS, compaction. Done when: tests over an in-memory KV cover ordering, duplicates, compaction races and thresholds.
-- [ ] 2.3 `local-store.ts`: `liveOutbox` and cached doc state. Done when: restart tests replay pending updates.
-- [ ] 2.4 `live/live-doc.ts`: doc lifecycle, materialization to `f.<fileId>` and disk with guards, merge of external file changes. Depends on 2.1 to 2.3. Done when: tests cover closed-note convergence and no feedback loop.
+- [x] 2.1 `live/text-diff.ts`: apply a text change to `Y.Text` as minimal inserts and deletes. Done when: unit tests cover insert, delete, replace and Unicode.
+- [x] 2.2 `live/live-transport.ts`: batched puts to `y.<fileId>.u.*`, filtered watch, snapshot CAS, compaction. Done when: tests over an in-memory KV cover ordering, duplicates, compaction races and thresholds.
+- [x] 2.3 `local-store.ts`: `liveOutbox` and cached doc state. Done when: restart tests replay pending updates.
+- [x] 2.4 `live/live-doc.ts`: doc lifecycle, materialization to `f.<fileId>` and disk with guards, merge of external file changes. Depends on 2.1 to 2.3. Done when: tests cover closed-note convergence and no feedback loop.
 
 ## 3. Editor and presence
 
-- [ ] 3.1 `live/awareness.ts`: core NATS awareness with throttle, refresh and expiry. Done when: tests cover join, leave and expiry.
-- [ ] 3.2 `live/editor-binding.ts` and `main.ts`: compartment binding, initial content handoff, local-only undo, presence list. Done when: tests with a headless CodeMirror view cover bind, switch and unbind.
+- [x] 3.1 `live/awareness.ts`: core NATS awareness with throttle, refresh and expiry. Done when: tests cover join, leave and expiry.
+- [x] 3.2 `live/editor-binding.ts` and `main.ts`: compartment binding, initial content handoff, local-only undo, presence list. Done when: tests with a headless CodeMirror view cover bind, switch and unbind.
 
 ## 4. Simulation and docs
 
-- [ ] 4.1 `tests/simulation/live-editing.test.ts`: 20 clients typing, offline merge, rename and delete of an open note. Done when: all converge.
-- [ ] 4.2 README Collaboration section and design note for presence UI (captures pending). Done when: sections exist.
-- [ ] 4.3 Run the evidence commands and `openspec validate live-collaborative-editing --strict`. Done when: all pass.
+- [x] 4.1 `tests/simulation/live-editing.test.ts`: 20 clients typing, offline merge, rename and delete of an open note. Done when: all converge.
+- [x] 4.2 README Collaboration section and design note for presence UI (captures pending). Done when: sections exist.
+- [x] 4.3 Run the evidence commands and `openspec validate live-collaborative-editing --strict`. Done when: all pass.
 
 ## 5. Owner acceptance (deferrable)
 

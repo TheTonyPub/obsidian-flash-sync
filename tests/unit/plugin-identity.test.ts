@@ -62,8 +62,8 @@ describe("Flash Sync plugin identity", () => {
     const databases = vi.fn(async () => [{ name: "easy-sync-legacy-device-LEGACY_VAULT" }]);
     const open = vi.fn();
     const app = {
-      vault: { adapter: { exists, read }, configDir: ".obsidian" },
-      workspace: { onLayoutReady: vi.fn(), getActiveViewOfType: vi.fn() },
+      vault: { adapter: { exists, read }, configDir: ".obsidian", on: vi.fn() },
+      workspace: { onLayoutReady: vi.fn(), getActiveViewOfType: vi.fn(), getLeavesOfType: vi.fn(() => []), on: vi.fn() },
       secretStorage: { getSecret: vi.fn(), setSecret: vi.fn() },
     };
     vi.stubGlobal("document", { hidden: false });
