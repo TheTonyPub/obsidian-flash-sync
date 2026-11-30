@@ -1,3 +1,4 @@
+import type { CollaborationErrors, CollaborationSettings } from "../collaboration.js";
 import type { SyncStatus } from "../connection.js";
 import type { TransferConfig } from "../config-transfer.js";
 import type { ConflictHistoryEntry, ConflictRecord } from "../local-store.js";
@@ -22,17 +23,21 @@ export interface EasySyncSettings {
   scopeMode: ScopeMode;
   scopePatterns: string;
   skipJunk: boolean;
+  collaboration: CollaborationSettings;
 }
 
-export type SettingsSection = "sync" | "server" | "advanced";
+export type SettingsSection = "sync" | "server" | "collaboration" | "advanced";
 
 export const SETTINGS_SECTIONS: ReadonlyArray<readonly [SettingsSection, string]> = [
-  ["sync", "Sync"], ["server", "Server"], ["advanced", "Advanced"],
+  ["sync", "Sync"], ["server", "Server"], ["collaboration", "Collaboration"], ["advanced", "Advanced"],
 ];
+
+/** A staged change to the shared folder; `password` is written to SecretStorage, never to settings. */
+export type CollaborationUpdate = Partial<Omit<CollaborationSettings, "passwordSecretKey">> & { password?: string };
 export type SettingsApplyResult =
   | { kind: "applied" }
   | { kind: "not-configured" }
-  | { kind: "validation-error"; errors: SettingsValidationErrors }
+  | { kind: "validation-error"; errors: SettingsValidationErrors & CollaborationErrors }
   | { kind: "persistence-error"; message: string }
   | { kind: "connection-error"; message: string };
 
@@ -129,4 +134,11 @@ export interface SettingsHost {
   keepRemote(operationId: string): Promise<void>;
   keepLocalCopy(operationId: string): Promise<void>;
   markConflictResolved(operationId: string): Promise<void>;
+  /** Save and apply the shared folder settings; nothing is deleted locally or remotely. */
+  applyCollaboration(update: CollaborationUpdate): Promise<SettingsApplyResult>;
+  /** Join a shared vault from a member invitation into the given folder. */
+  importCollaboration(transfer: TransferConfig, folder: string): Promise<SettingsApplyResult>;
+  /** Status of the shared folder session, when one exists. */
+  readonly sharedStatus?: SyncStatus;
+  readonly sharedMember?: string;
 }

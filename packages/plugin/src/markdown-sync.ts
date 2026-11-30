@@ -29,6 +29,8 @@ export interface MarkdownVault {
 
 export interface MarkdownSyncOptions {
   deviceId: string;
+  /** Shared-vault member; recorded in origins and used to name conflict copies. */
+  member?: string;
   vault: MarkdownVault;
   store: LocalStore;
   kv: KvPort;
@@ -80,6 +82,17 @@ export class MarkdownSyncEngine {
   private stopped = false;
 
   constructor(private readonly options: MarkdownSyncOptions) {}
+
+  private origin(operationId: string): RemoteFileRecord["origin"] {
+    const origin: RemoteFileRecord["origin"] = { deviceId: this.options.deviceId, operationId, clientTime: Date.now() };
+    if (this.options.member) origin.member = this.options.member;
+    return origin;
+  }
+
+  /** Name used in conflict copies: the member in a shared vault, otherwise the device. */
+  private get copyOwner(): string {
+    return this.options.member ?? this.options.deviceId;
+  }
 
   private inScope(path: string): boolean {
     return this.options.isInScope?.(path) ?? true;
@@ -761,7 +774,7 @@ export class MarkdownSyncEngine {
   }
 
   private async preserveBootstrapConflict(record: RemoteFileRecord, localContent: string): Promise<boolean> {
-    const path = record.path.replace(/\.md$/, `.conflict-${this.options.deviceId}-${record.fileId}.md`);
+    const path = record.path.replace(/\.md$/, `.conflict-${this.copyOwner}-${record.fileId}.md`);
     const existing = await this.options.vault.read(path);
     if (existing && new TextDecoder().decode(existing) !== localContent) {
       this.reportRecoverableIssue("A bootstrap conflict copy path is occupied by different content.");
@@ -975,7 +988,7 @@ export class MarkdownSyncEngine {
       const common = {
         schemaVersion: 1, fileId: operation.fileId, path,
         deleted: false, contentHash: sha256Hex(bytes), size: bytes.length,
-        origin: { deviceId: this.options.deviceId, operationId: operation.operationId, clientTime: Date.now() },
+        origin: this.origin(operation.operationId),
         basedOnRevision: current?.revision,
       } as const;
       const inline: RemoteFileRecord = { ...common, kind: "text", content: content ?? "" };
@@ -1060,7 +1073,7 @@ export class MarkdownSyncEngine {
       const bytes = content === undefined ? undefined : new TextEncoder().encode(content);
       const record: RemoteFileRecord = { ...remote, path, content,
         contentHash: bytes ? sha256Hex(bytes) : remote.contentHash, size: bytes?.length ?? remote.size,
-        origin: { deviceId: this.options.deviceId, operationId: operation.operationId, clientTime: Date.now() },
+        origin: this.origin(operation.operationId),
         basedOnRevision: current.revision };
       try {
         await this.reservePath(operation.fileId, operation.operationId, path);
@@ -1100,7 +1113,7 @@ export class MarkdownSyncEngine {
         await this.preserveRemoteEdit(operation, remote, current.revision);
       }
       const record: RemoteFileRecord = { ...remote, deleted: true, content: undefined, blob: undefined,
-        origin: { deviceId: this.options.deviceId, operationId: operation.operationId, clientTime: Date.now() },
+        origin: this.origin(operation.operationId),
         basedOnRevision: current.revision, deletion: { reason: "local delete" } };
       try {
         const revision = await kv.update!(key, encodeRecord(record), current.revision);
@@ -1129,7 +1142,7 @@ export class MarkdownSyncEngine {
     }
     const copyFileId = conflictCopyId(operation.fileId, operation.operationId);
     const copyPath = operation.path.endsWith(".md")
-      ? conflictCopyPath(operation.path, this.options.deviceId, operation.createdAt, operation.operationId)
+      ? conflictCopyPath(operation.path, this.copyOwner, operation.createdAt, operation.operationId)
       : this.collisionPath(operation.path, copyFileId);
     const bytes = operation.bytes ?? new TextEncoder().encode(operation.content!);
     const canonical = remote.deleted ? undefined : await this.loadRecordBytes(remote);
@@ -1169,7 +1182,7 @@ export class MarkdownSyncEngine {
     const { store, vault, status } = this.options;
     const copyFileId = conflictCopyId(operation.fileId, operation.operationId);
     const copyPath = remote.path.endsWith(".md")
-      ? conflictCopyPath(remote.path, this.options.deviceId, operation.createdAt, operation.operationId)
+      ? conflictCopyPath(remote.path, this.copyOwner, operation.createdAt, operation.operationId)
       : this.collisionPath(remote.path, copyFileId);
     const existing = await vault.read(copyPath);
     if (existing && sha256Hex(existing) !== remote.contentHash) throw new Error("Conflict copy path occupied");
@@ -1555,7 +1568,7 @@ export class MarkdownSyncEngine {
         if (headRecord.path === copyPath) return { record: headRecord, revision: head.revision };
         const ownershipOperationId = crypto.randomUUID();
         const corrected = { ...headRecord, path: copyPath,
-          origin: { deviceId: this.options.deviceId, operationId: ownershipOperationId, clientTime: Date.now() },
+          origin: this.origin(ownershipOperationId),
           basedOnRevision: head.revision };
         try {
           await this.reservePath(record.fileId, ownershipOperationId, copyPath);
@@ -1575,7 +1588,7 @@ export class MarkdownSyncEngine {
     const currentRecord = decodeRecord(current.value);
     const ownershipOperationId = crypto.randomUUID();
     const corrected = { ...currentRecord, path: copyPath,
-      origin: { deviceId: this.options.deviceId, operationId: ownershipOperationId, clientTime: Date.now() },
+      origin: this.origin(ownershipOperationId),
       basedOnRevision: current.revision };
     await this.reservePath(other.fileId, ownershipOperationId, copyPath);
     const nextRevision = await kv.update!(`f.${other.fileId}`, encodeRecord(corrected), current.revision);

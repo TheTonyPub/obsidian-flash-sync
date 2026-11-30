@@ -2,6 +2,7 @@ import { App, Modal, Notice, Platform, Plugin, PluginSettingTab } from "obsidian
 import type { ConflictRecord } from "../local-store.js";
 import { PLUGIN_ID } from "../plugin-identity.js";
 import { AdvancedSection } from "./advanced-section.js";
+import { CollaborationSection } from "./collaboration-section.js";
 import { button, icon } from "./dom.js";
 import { connectionConfigured, draftFor, SETTINGS_SECTIONS, serverChanges, type EasySyncSettings, type SettingsApplyResult,
   type SettingsDraft, type SettingsHost, type SettingsSection } from "./model.js";
@@ -39,6 +40,7 @@ export class EasySyncSettingTab extends PluginSettingTab {
   private readonly syncSection: SyncSection;
   private readonly serverSection: ServerSection;
   private readonly advancedSection: AdvancedSection;
+  private readonly collaborationSection: CollaborationSection;
 
   constructor(app: App, private readonly plugin: Plugin & SettingsHost) {
     super(app, plugin);
@@ -58,12 +60,19 @@ export class EasySyncSettingTab extends PluginSettingTab {
     this.syncSection = new SyncSection(context);
     this.serverSection = new ServerSection(context);
     this.advancedSection = new AdvancedSection(context);
+    this.collaborationSection = new CollaborationSection(context);
+  }
+
+  /** The shared folder session changed state; only its status label updates. */
+  onSharedStatus(): void {
+    if (this.panel && this.activeSection === "collaboration") this.collaborationSection.refresh();
   }
 
   hide(): void {
     this.unsubscribe?.(); this.unsubscribe = undefined;
     this.conflictLoad++;
     this.clearServerDraft();
+    this.collaborationSection.reset();
   }
 
   onApplied(_settings: EasySyncSettings, section: SettingsSection | "all"): void {
@@ -185,6 +194,8 @@ export class EasySyncSettingTab extends PluginSettingTab {
       if (this.conflicts) this.syncSection.setConflicts(this.conflicts);
     } else if (this.activeSection === "server") {
       this.serverSection.render(panel, focus);
+    } else if (this.activeSection === "collaboration") {
+      this.collaborationSection.render(panel);
     } else {
       this.advancedSection.render(panel);
     }

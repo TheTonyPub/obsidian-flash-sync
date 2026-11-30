@@ -10,6 +10,7 @@ vi.mock("../../packages/plugin/src/connection.js", async (importOriginal) => {
 });
 
 import EasySyncPlugin from "../../packages/plugin/src/main.js";
+import { DEFAULT_COLLABORATION } from "../../packages/plugin/src/collaboration.js";
 
 type PluginFile = TFile & { path: string };
 type FileEvent = (file: TFile, oldPath?: string) => void;
@@ -86,7 +87,7 @@ class ObsidianVaultDouble {
 function pluginSettings(plugin: EasySyncPlugin): void {
   plugin.config = { vaultId: "VAULT_A", boundVaultId: "", deviceId: "device-a", server: "wss://nats.example.test",
     username: "alice", passwordSecretKey: "nats-password", s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1",
-    s3AccessKeyId: "", s3SecretKeySecretKey: "", inlineLimit: 262144, debugLogging: false, statusBarMode: "extended", scopeMode: "exclude", scopePatterns: "", skipJunk: true };
+    s3AccessKeyId: "", s3SecretKeySecretKey: "", inlineLimit: 262144, debugLogging: false, statusBarMode: "extended", scopeMode: "exclude", scopePatterns: "", skipJunk: true, collaboration: { ...DEFAULT_COLLABORATION } };
 }
 
 async function connectedPlugin(vault: ObsidianVaultDouble) {

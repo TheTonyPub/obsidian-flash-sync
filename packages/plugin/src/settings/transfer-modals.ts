@@ -203,6 +203,7 @@ export class ImportConfigModal extends Modal {
             s3Bucket: decoded.s3Bucket, s3Region: decoded.s3Region, s3AccessKeyId: decoded.s3AccessKeyId,
             hasS3Secret: Boolean(decoded.s3SecretKey), inlineLimitKiB: decoded.inlineLimit / 1024 });
           if (Object.keys(validation.errors).length) throw new Error(Object.values(validation.errors)[0]);
+          if (decoded.member) { this.previewInvitation(decoded, preview, result); return; }
           preview.createEl("h3", { text: "Settings preview" });
           preview.createEl("p", { text: `Vault: ${decoded.vaultId}` });
           preview.createEl("p", { text: `Server: ${decoded.server}` });
@@ -248,5 +249,36 @@ export class ImportConfigModal extends Modal {
         finally { button.setDisabled(false); }
       });
     });
+  }
+
+  /** A member invitation joins the shared folder; personal settings and the vault binding stay as they are. */
+  private previewInvitation(transfer: TransferConfig, preview: HTMLElement, result: HTMLElement): void {
+    const saved = this.plugin.config.collaboration;
+    let folder = saved.folder || "Shared";
+    preview.createEl("h3", { text: "Collaboration invitation" });
+    preview.createEl("p", { text: `Shared vault: ${transfer.vaultId}` });
+    preview.createEl("p", { text: `Member: ${transfer.member}` });
+    preview.createEl("p", { text: `Server: ${transfer.server}` });
+    preview.createEl("p", { text: "Your personal sync settings do not change. The password is hidden." });
+    new Setting(preview).setName("Folder in this vault")
+      .setDesc("Everything inside this folder is shared with the team. It is created if missing.")
+      .addText((input) => input.setValue(folder).onChange((value) => { folder = value.trim(); }));
+    new Setting(preview).addButton((join) => join.setButtonText("Join and connect").setCta().onClick(async () => {
+      join.setDisabled(true);
+      result.empty();
+      try {
+        const outcome = await this.plugin.importCollaboration(transfer, folder);
+        if (outcome.kind === "validation-error") {
+          result.createEl("p", { text: Object.values(outcome.errors)[0] ?? "Invalid settings." });
+        } else if (outcome.kind === "persistence-error") {
+          result.createEl("p", { text: `Could not save settings: ${outcome.message}` });
+        } else {
+          new Notice(outcome.kind === "applied" ? "Joined the shared folder" : "Invitation saved. Not connected yet.");
+          this.close();
+        }
+      } catch (error) {
+        result.createEl("p", { text: `Unable to join: ${this.plugin.safeDiagnostic(error)}` });
+      } finally { join.setDisabled(false); }
+    }));
   }
 }

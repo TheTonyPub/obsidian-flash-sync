@@ -23,6 +23,7 @@ For repository setup, branch rules, PR checks, and the full release cycle, read 
 - [Configure an existing vault](#configure-an-existing-vault)
 - [S3 is optional](#s3-is-optional)
 - [Choose what syncs](#choose-what-syncs)
+- [Work together in a shared folder](#work-together-in-a-shared-folder)
 - [Check connection](#check-connection)
 - [Server bootstrap CLI](#server-bootstrap-cli)
 - [Features](#features)
@@ -89,6 +90,23 @@ Obsidian shows visible folders such as `venv`, `node_modules` or `__pycache__`, 
 - **Only sync selected files** flips the list: only paths that match a pattern sync, for example `*.md` and `Attachments/`. With no patterns, nothing syncs.
 
 The scope is stored per device and is not sent to the server, so other devices keep their own rules. A file that falls outside the scope is left as it is on this device and on the server: nothing is deleted, and later edits stop syncing. Changes queued for such a file are held, shown in **Sync** as "held by sync scope", and resume if the file comes back into scope. Files already uploaded stay on the server until you remove them.
+
+## Work together in a shared folder
+
+Several people can work in one folder of their vaults. The folder syncs with a shared vault on your server, while the rest of each vault stays personal.
+
+1. The server administrator creates the shared vault once and adds one member per person, for example `sudo fos vault add --vault-id team --member anna`. Each member gets their own login (`fos-vault-team@anna`), password and invitation link or QR code. See [Shared vaults and members](docs/fos-usage.md#shared-vaults-and-members).
+2. Each person opens their invitation link, or selects **Settings → Collaboration → Paste invitation**, chooses a folder such as `Team`, and selects **Join and connect**. The folder name may differ between people; the contents are the same.
+3. Under **Collaboration**, each person can set a display name and a cursor color.
+
+How it behaves:
+
+- Personal sync skips the shared folder. Turning collaboration on or off, or changing the folder, never deletes files on this device or on the server.
+- Notes already in the folder are added to the shared vault on the first sync. Moving a note out of the folder removes it from the shared vault and keeps it in your personal vault; moving a note in shares it.
+- Offline edits, renames, deletes and conflict copies work as in personal sync. A conflict copy is named after the member who made it, for example `plan.conflict-anna-….md`.
+- Revoking one member (`fos vault revoke --vault-id team --member anna`) does not affect anyone else.
+
+Live co-editing with visible cursors is being added on top of this; until then, simultaneous edits of the same note are kept as conflict copies.
 
 ## Check connection
 

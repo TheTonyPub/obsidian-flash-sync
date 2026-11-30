@@ -353,13 +353,13 @@ afterEach(() => {
 });
 
 describe("settings sections", () => {
-  it("opens on Sync and offers exactly Sync, Server and Advanced without a section picker", async () => {
+  it("opens on Sync and offers exactly Sync, Server, Collaboration and Advanced without a section picker", async () => {
     stubClipboard();
     const { tab } = await createPlugin();
 
     expect(findText(tab.containerEl, "flash-sync").tagName).toBe("h2");
-    expect(tabs(tab).map((button) => button.getAttribute("data-section"))).toEqual(["sync", "server", "advanced"]);
-    expect(tabs(tab).map((button) => byClass(button, "flash-sync-tab-label").textContent)).toEqual(["Sync", "Server", "Advanced"]);
+    expect(tabs(tab).map((button) => button.getAttribute("data-section"))).toEqual(["sync", "server", "collaboration", "advanced"]);
+    expect(tabs(tab).map((button) => byClass(button, "flash-sync-tab-label").textContent)).toEqual(["Sync", "Server", "Collaboration", "Advanced"]);
     expect(tabs(tab)[0].getAttribute("aria-selected")).toBe("true");
     expect(panelOf(tab).id).toBe("flash-sync-panel-sync");
     expect(tab.containerEl.querySelector("select")).toBeNull();
@@ -374,14 +374,14 @@ describe("settings sections", () => {
     await vi.waitFor(() => expect(ui.getFocused()).toBe(tabs(tab)[1]));
     expect(panelOf(tab).id).toBe("flash-sync-panel-server");
     tabs(tab)[1].dispatch("keydown", { key: "End" });
-    await vi.waitFor(() => expect(ui.getFocused()).toBe(tabs(tab)[2]));
-    tabs(tab)[2].dispatch("keydown", { key: "ArrowRight" });
+    await vi.waitFor(() => expect(ui.getFocused()).toBe(tabs(tab)[3]));
+    tabs(tab)[3].dispatch("keydown", { key: "ArrowRight" });
     await vi.waitFor(() => expect(ui.getFocused()).toBe(tabs(tab)[0]));
     tabs(tab)[0].dispatch("keydown", { key: "ArrowLeft" });
-    await vi.waitFor(() => expect(ui.getFocused()).toBe(tabs(tab)[2]));
-    tabs(tab)[2].dispatch("keydown", { key: "Home" });
+    await vi.waitFor(() => expect(ui.getFocused()).toBe(tabs(tab)[3]));
+    tabs(tab)[3].dispatch("keydown", { key: "Home" });
     await vi.waitFor(() => expect(ui.getFocused()).toBe(tabs(tab)[0]));
-    expect(tabs(tab).map((button) => button.tabIndex)).toEqual([0, -1, -1]);
+    expect(tabs(tab).map((button) => button.tabIndex)).toEqual([0, -1, -1, -1]);
   });
 
   it("shows the count of conflicts needing a decision on the Sync tab", async () => {
@@ -1072,7 +1072,7 @@ describe("Server section", () => {
 
 describe("Advanced section", () => {
   function openAdvanced(tab: { containerEl: El }) {
-    tabs(tab)[2].click();
+    tabs(tab)[3].click();
     return panelOf(tab);
   }
 
@@ -1203,5 +1203,67 @@ describe("Advanced section", () => {
     debug.checked = true;
     debug.dispatch("change");
     await vi.waitFor(() => expect(plugin.config).toMatchObject({ statusBarMode: "minimal", debugLogging: true }));
+  });
+});
+
+describe("Collaboration section", () => {
+  function openCollaboration(tab: { containerEl: El }) {
+    tabs(tab)[2].click();
+    return panelOf(tab);
+  }
+  const type = (panel: El, name: string, value: string): void => {
+    const input = findSettingInput(panel, name);
+    input.value = value;
+    input.dispatch("input");
+  };
+  const enable = (panel: El): void => {
+    const toggle = descendants(findSetting(panel, "Collaborate in a folder")).find((element) => element.getAttribute("type") === "checkbox")!;
+    toggle.checked = true;
+    toggle.dispatch("change");
+  };
+
+  it("shows the shared folder fields, the invitation shortcut and an Off status", async () => {
+    stubClipboard();
+    const { tab } = await createConfiguredPlugin();
+    const panel = openCollaboration(tab);
+    for (const name of ["Collaborate in a folder", "Folder", "Shared vault ID", "Server address", "Member login", "Password", "Display name", "Cursor color"]) {
+      expect(findSetting(panel, name)).toBeDefined();
+    }
+    expect(hasButton(panel, "Paste invitation")).toBe(true);
+    expect(byClass(panel, "flash-sync-group-status").textContent).toContain("Off");
+    expect(descendants(panel).filter((element) => element.classes.includes("flash-sync-swatch"))).toHaveLength(8);
+  });
+
+  it("explains missing fields instead of saving", async () => {
+    stubClipboard();
+    const { plugin, tab } = await createConfiguredPlugin();
+    const panel = openCollaboration(tab);
+    enable(panel);
+    type(panel, "Shared vault ID", "VAULT_A");
+    findButton(panel, "Save and connect").click();
+    await vi.waitFor(() => expect(findSetting(panelOf(tab), "Folder").textContent).toContain("Choose a folder"));
+    expect(findSetting(panelOf(tab), "Shared vault ID").textContent).toContain("must differ");
+    expect(findSetting(panelOf(tab), "Password").textContent).toContain("Enter your member password");
+    expect(plugin.config.collaboration.enabled).toBe(false);
+  });
+
+  it("saves the shared folder with the password only in SecretStorage", async () => {
+    stubClipboard();
+    const { plugin, tab, secrets } = await createConfiguredPlugin();
+    const panel = openCollaboration(tab);
+    enable(panel);
+    type(panel, "Folder", "/Team/");
+    type(panel, "Shared vault ID", "team");
+    type(panel, "Server address", "wss://sync.example.test");
+    type(panel, "Member login", "fos-vault-team@anna");
+    type(panel, "Password", "member-secret");
+    findButton(panel, "Save and connect").click();
+    await vi.waitFor(() => expect(plugin.config.collaboration.enabled).toBe(true));
+    const saved = plugin.config.collaboration;
+    expect(saved).toMatchObject({ folder: "Team", vaultId: "team", username: "fos-vault-team@anna" });
+    expect(saved.color).toMatch(/^#[0-9a-f]{6}$/);
+    expect(JSON.stringify(plugin.config)).not.toContain("member-secret");
+    expect(secrets.get(saved.passwordSecretKey)).toBe("member-secret");
+    await (plugin as unknown as { shared?: { stop(): Promise<void> } }).shared?.stop();
   });
 });

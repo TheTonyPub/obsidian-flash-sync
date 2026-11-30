@@ -26,7 +26,7 @@ layout, hierarchy, copy and states. Where they differ, the spec wins.
 
 ## Structure
 
-- Three sections: **Sync** (default), **Server**, **Advanced**. Desktop uses tabs; mobile uses a full-width segmented control.
+- Four sections: **Sync** (default), **Server**, **Collaboration**, **Advanced**. Desktop uses tabs; mobile uses a full-width segmented control.
 - Sync, top to bottom: status summary (label, one sentence, server / attachments / upload queue), conflicts, other devices (send, receive), status-bar mode.
 - Server: import hint, Sync server group, Attachment storage group with a switch, sticky unsaved-changes bar.
 - Advanced: Sync (inline limit), Sync scope (Only-selected switch, Skip-junk switch, monospaced Patterns area, live match preview, empty-list warning), This device (device ID), Diagnostics (debug logging, status report).
@@ -51,6 +51,7 @@ layout, hierarchy, copy and states. Where they differ, the spec wins.
 
 ## Pending captures
 
+- `collaborative-spaces`: the Collaboration tab (shared folder card, "How others see you" with cursor color swatches) and the member invitation preview in the import modal have no reference PNG or `.dc.html` source yet; the captures are pending. Swatch colors are member identities and intentionally fixed hex values; every other color follows theme variables.
 - `sync-scope-rules`: the Sync scope group in Advanced and the "held by sync scope" line in Sync have no reference PNG or `.dc.html` source yet; the captures are pending.
 
 ## Updating

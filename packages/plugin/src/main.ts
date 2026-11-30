@@ -13,7 +13,9 @@ import type { SettingsField, SettingsValidationErrors } from "./settings-validat
 import type { ConflictHistoryEntry, ConflictRecord } from "./local-store.js";
 import { statusPresentation } from "./status-presentation.js";
 import { compileScope, previewScope, sanitizeScopeSettings } from "./sync-scope.js";
-import { draftFor, validateDraft, type AdvancedUpdate, type ConflictComparison, type EasySyncSettings,
+import { defaultColor, sanitizeCollaboration, validateCollaboration, type CollaborationSettings } from "./collaboration.js";
+import { isInsideFolder, normalizeSharedFolder, SharedFolderSession } from "./shared-folder.js";
+import { draftFor, validateDraft, type AdvancedUpdate, type CollaborationUpdate, type ConflictComparison, type EasySyncSettings,
   type ScopeUpdate, type SettingsApplyResult, type SettingsDraft, type SettingsHost, type SettingsSection } from "./settings/model.js";
 import { EasySyncSettingTab } from "./settings/tab.js";
 import { ImportConfigModal } from "./settings/transfer-modals.js";
@@ -109,6 +111,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
   private kv?: KvPort;
   private blob?: BlobPort;
   private settingsTab?: EasySyncSettingTab;
+  private shared?: SharedFolderSession;
   readonly status = new SyncStatus();
   private operationQueue: Promise<void> = Promise.resolve();
   private lastReconciledAt = 0;
@@ -135,7 +138,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
 
   private redactDiagnostic(message: string, additionalSecrets: string[] = []): string {
     let result = message;
-    for (const key of [this.config?.passwordSecretKey, this.config?.s3SecretKeySecretKey]) {
+    for (const key of [this.config?.passwordSecretKey, this.config?.s3SecretKeySecretKey, this.config?.collaboration?.passwordSecretKey]) {
       if (!key) continue;
       try {
         const secret = this.app.secretStorage.getSecret(key);
@@ -169,6 +172,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
       statusBarMode: saved?.statusBarMode ?? "extended",
       ...(() => { const scope = sanitizeScopeSettings({ mode: saved?.scopeMode, patterns: saved?.scopePatterns, skipJunk: saved?.skipJunk });
         return { scopeMode: scope.mode, scopePatterns: scope.patterns, skipJunk: scope.skipJunk }; })(),
+      collaboration: sanitizeCollaboration(saved?.collaboration),
     };
     await this.saveSettings();
     const statusBar = this.addStatusBarItem();
@@ -201,21 +205,29 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
       new ImportConfigModal(this.app, this, data).open();
     });
     this.registerEditorExtension(EditorView.updateListener.of((update) => {
-      if (!update.docChanged || !this.engine) return;
+      if (!update.docChanged || (!this.engine && !this.shared)) return;
       const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
-      if (file && validIncluded(file.path) && file.path.endsWith(".md")) this.engine.scheduleCapture(file.path, update.state.doc.toString());
+      if (!file || !validIncluded(file.path) || !file.path.endsWith(".md")) return;
+      if (this.shared?.scheduleCapture(file.path, update.state.doc.toString())) return;
+      this.engine?.scheduleCapture(file.path, update.state.doc.toString());
     }));
-    this.app.workspace.onLayoutReady(() => { this.requestAutomaticConnection("startup"); });
+    this.app.workspace.onLayoutReady(() => {
+      this.requestAutomaticConnection("startup");
+      void this.restartShared();
+    });
     this.registerDomEvent(document, "visibilitychange", () => {
       if (document.hidden) {
         this.hiddenAt = Date.now();
-      } else if (this.shouldReconcileOnVisibility()) {
+        return;
+      }
+      if (Platform.isMobile || !this.shared?.connected) void this.shared?.resume();
+      if (this.shouldReconcileOnVisibility()) {
         this.requestLifecycleConnection("resume");
       } else {
         this.logger.debug("reconcile.visibility_skipped", { connected: this.status.connected, reconciled: this.status.reconciled });
       }
     });
-    this.registerDomEvent(window, "online", () => { this.requestLifecycleConnection("online"); });
+    this.registerDomEvent(window, "online", () => { this.requestLifecycleConnection("online"); void this.shared?.resume(); });
   }
 
   async onunload(): Promise<void> {
@@ -225,6 +237,8 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     this.status.retrying = false;
     await this.operationQueue;
     await this.disconnect();
+    await this.shared?.stop();
+    this.shared = undefined;
   }
 
   async saveSettings(): Promise<void> {
@@ -300,7 +314,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
       const server: SettingsField[] = ["vaultId", "server", "username", "hasPassword",
         "s3Endpoint", "s3Bucket", "s3Region", "s3AccessKeyId", "hasS3Secret"];
       const scopedFields: Record<typeof section, SettingsField[]> = {
-        sync: [], server, advanced: ["inlineLimitKiB"], all: [...server, "inlineLimitKiB"],
+        sync: [], server, collaboration: [], advanced: ["inlineLimitKiB"], all: [...server, "inlineLimitKiB"],
       };
       const errors = Object.fromEntries(Object.entries(validation.errors)
         .filter(([field]) => scopedFields[section].includes(field as SettingsField))) as SettingsValidationErrors;
@@ -373,7 +387,92 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
   }
 
   private scopeMatcher(settings: EasySyncSettings): (path: string) => boolean {
-    return compileScope({ mode: settings.scopeMode, patterns: settings.scopePatterns, skipJunk: settings.skipJunk }).isInScope;
+    const scope = compileScope({ mode: settings.scopeMode, patterns: settings.scopePatterns, skipJunk: settings.skipJunk }).isInScope;
+    const folder = this.sharedFolder(settings.collaboration);
+    // The shared folder belongs to the shared vault; personal sync leaves it alone without deleting anything.
+    return folder ? (path) => !isInsideFolder(path, folder) && scope(path) : scope;
+  }
+
+  private sharedFolder(collaboration: CollaborationSettings): string | undefined {
+    if (!collaboration.enabled) return undefined;
+    try { return normalizeSharedFolder(collaboration.folder); }
+    catch { return undefined; }
+  }
+
+  get sharedStatus(): SyncStatus | undefined {
+    return this.shared?.status;
+  }
+
+  get sharedMember(): string | undefined {
+    return this.shared?.member;
+  }
+
+  /** Stops any shared session and starts one for the saved settings when collaboration is enabled and valid. */
+  private async restartShared(): Promise<void> {
+    const previous = this.shared;
+    this.shared = undefined;
+    await previous?.stop();
+    const collaboration = this.config.collaboration;
+    const hasPassword = Boolean(collaboration.passwordSecretKey && this.app.secretStorage.getSecret(collaboration.passwordSecretKey));
+    if (!collaboration.enabled || Object.keys(validateCollaboration(collaboration, hasPassword, this.config.vaultId)).length) {
+      this.settingsTab?.onApplied(this.config, "collaboration");
+      return;
+    }
+    const session = new SharedFolderSession({
+      settings: collaboration, deviceId: this.config.deviceId, vault: new ObsidianMarkdownVault(this.app), inlineLimit: this.config.inlineLimit,
+      connect: (config, status) => connectVault(config, { getSecret: async (key) => this.app.secretStorage.getSecret(key) },
+        (options, bucket, sessionStatus) => connectExistingNatsBucket(options, bucket, sessionStatus, this.logger), status),
+      openStore: (name) => LocalStore.open(name),
+      logger: this.logger,
+      onChange: () => this.settingsTab?.onSharedStatus(),
+    });
+    this.shared = session;
+    this.settingsTab?.onApplied(this.config, "collaboration");
+    await session.start();
+  }
+
+  /** Saves collaboration settings, re-scopes personal sync and restarts the shared session. Never deletes files. */
+  async applyCollaboration(update: CollaborationUpdate): Promise<SettingsApplyResult> {
+    return this.serialize(async () => {
+      const previous = this.config;
+      const candidate: CollaborationSettings = sanitizeCollaboration({ ...previous.collaboration, ...update });
+      if (candidate.enabled && candidate.folder) {
+        try { candidate.folder = normalizeSharedFolder(candidate.folder); } catch { /* reported by validation */ }
+      }
+      if (!candidate.color) candidate.color = defaultColor(candidate.displayName || candidate.username || this.config.deviceId);
+      const hasPassword = Boolean(update.password || (candidate.passwordSecretKey && this.app.secretStorage.getSecret(candidate.passwordSecretKey)));
+      const errors = validateCollaboration(candidate, hasPassword, previous.vaultId);
+      if (Object.keys(errors).length) return { kind: "validation-error", errors };
+      try {
+        if (update.password) {
+          candidate.passwordSecretKey = `${PLUGIN_ID}-shared-${crypto.randomUUID()}`;
+          this.app.secretStorage.setSecret(candidate.passwordSecretKey, update.password);
+        }
+        const next: EasySyncSettings = { ...previous, collaboration: candidate };
+        await this.saveData(next);
+        this.config = next;
+      } catch (error) {
+        return { kind: "persistence-error", message: this.safeDiagnostic(error, [update.password ?? ""]) };
+      }
+      if (this.engine) {
+        const engine = this.engine;
+        void engine.updateScope(this.scopeMatcher(this.config)).catch((error: unknown) => this.logger.error("scope.apply_failed", error));
+      }
+      await this.restartShared();
+      const status = this.shared?.status;
+      if (candidate.enabled && status && !this.shared?.connected) {
+        return { kind: "connection-error", message: status.connectionError || "Shared folder is not connected yet." };
+      }
+      return { kind: "applied" };
+    });
+  }
+
+  /** Joins a shared vault from a member import payload; personal settings and the vault binding stay unchanged. */
+  async importCollaboration(transfer: TransferConfig, folder: string): Promise<SettingsApplyResult> {
+    if (!transfer.member) throw new Error("This transfer code is not a member invitation");
+    return this.applyCollaboration({ enabled: true, folder, vaultId: transfer.vaultId, server: transfer.server,
+      username: transfer.username, password: transfer.natsPassword,
+      displayName: this.config.collaboration.displayName || transfer.member });
   }
 
   previewScope(scope: ScopeUpdate): { inScope: number; outScope: number; outSamples: string[] } {

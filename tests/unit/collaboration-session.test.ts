@@ -1,0 +1,116 @@
+import { describe, expect, it, vi } from "vitest";
+import { decodeRecord } from "../../packages/protocol/src/index.js";
+import { LocalStore } from "../../packages/plugin/src/local-store.js";
+import { defaultColor, memberFromUsername, presenceName, sanitizeCollaboration, validateCollaboration,
+  type CollaborationSettings } from "../../packages/plugin/src/collaboration.js";
+import { SharedFolderSession } from "../../packages/plugin/src/shared-folder.js";
+import { indexedDBDouble, NatsKvDouble, VaultDouble } from "../doubles/index.js";
+
+const enc = (value: string) => new TextEncoder().encode(value);
+const settings = (patch: Partial<CollaborationSettings> = {}): CollaborationSettings => ({
+  enabled: true, folder: "Team", vaultId: "team", server: "wss://sync.example.test", username: "fos-vault-team@anna",
+  passwordSecretKey: "flash-sync-shared-1", displayName: "", color: "", ...patch,
+});
+const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("collaboration settings", () => {
+  it("derives the member, a stable color and the presence name", () => {
+    expect(memberFromUsername("fos-vault-team@anna", "team")).toBe("anna");
+    expect(memberFromUsername("fos-vault-team", "team")).toBeUndefined();
+    expect(memberFromUsername("fos-vault-other@anna", "team")).toBeUndefined();
+    expect(defaultColor("anna")).toBe(defaultColor("anna"));
+    expect(defaultColor("anna")).toMatch(/^#[0-9a-f]{6}$/);
+    expect(presenceName(settings())).toBe("anna");
+    expect(presenceName(settings({ displayName: "Anna K." }))).toBe("Anna K.");
+  });
+
+  it("fills defaults from older data and drops bad values", () => {
+    expect(sanitizeCollaboration(undefined)).toMatchObject({ enabled: false, folder: "", color: "" });
+    expect(sanitizeCollaboration({ enabled: "yes", folder: 3, color: "red" })).toMatchObject({ enabled: false, folder: "", color: "" });
+    expect(sanitizeCollaboration({ enabled: true, color: "#00AAFF" }).color).toBe("#00aaff");
+  });
+
+  it("validates only when enabled and refuses the personal vault", () => {
+    expect(validateCollaboration(settings({ enabled: false, folder: "" }), false, "personal")).toEqual({});
+    expect(validateCollaboration(settings(), true, "personal")).toEqual({});
+    const errors = validateCollaboration(settings({ folder: ".x", vaultId: "personal", server: "http://x", username: "" }), false, "personal");
+    expect(Object.keys(errors).sort()).toEqual(["folder", "password", "server", "username", "vaultId"]);
+  });
+});
+
+describe("shared folder session", () => {
+  async function session(kv: NatsKvDouble, vault: VaultDouble, patch: Partial<CollaborationSettings> = {}, connect?: () => Promise<NatsKvDouble>) {
+    const stores: LocalStore[] = [];
+    const connectFn = vi.fn(async (config: unknown) => (config && connect ? connect() : kv));
+    const shared = new SharedFolderSession({
+      settings: settings(patch), deviceId: `device-${crypto.randomUUID()}`, vault, inlineLimit: 512 * 1024,
+      connect: async (config, status) => { const port = await connectFn(config); status.connected = true; status.connectionState = "CONNECTED"; return port; },
+      openStore: async (name) => { const store = await LocalStore.open(`${name}-${crypto.randomUUID()}`, indexedDBDouble.indexedDB); stores.push(store); return store; },
+      retryDelay: (attempt) => attempt > 2 ? undefined : 5,
+    });
+    return { shared, connectFn };
+  }
+
+  it("connects to the shared bucket, syncs the folder and records the member", async () => {
+    const kv = new NatsKvDouble();
+    const vault = new VaultDouble();
+    vault.write("Team/plan.md", enc("draft"));
+    vault.write("Private/secret.md", enc("mine"));
+    const { shared, connectFn } = await session(kv, vault);
+    await shared.start();
+    await wait();
+    expect(connectFn).toHaveBeenCalledWith(expect.objectContaining({ vaultId: "team", bucket: "OBS_team_FILES", username: "fos-vault-team@anna" }));
+    const records = kv.list().filter((entry) => entry.key.startsWith("f.")).map((entry) => decodeRecord(entry.value));
+    expect(records.map((record) => [record.path, record.origin.member])).toEqual([["plan.md", "anna"]]);
+    expect(shared.member).toBe("anna");
+    expect(shared.connected).toBe(true);
+    await shared.stop();
+  });
+
+  it("routes editor captures by folder", async () => {
+    const kv = new NatsKvDouble();
+    const vault = new VaultDouble();
+    const { shared } = await session(kv, vault);
+    await shared.start();
+    expect(shared.scheduleCapture("Private/a.md", "x")).toBe(false);
+    expect(shared.scheduleCapture("Teamwork/a.md", "x")).toBe(false);
+    vault.files.set("Team/a.md", enc("typed"));
+    expect(shared.scheduleCapture("Team/a.md", "typed")).toBe(true);
+    await wait(400);
+    const paths = kv.list().filter((entry) => entry.key.startsWith("f.")).map((entry) => decodeRecord(entry.value).path);
+    expect(paths).toEqual(["a.md"]);
+    await shared.stop();
+  });
+
+  it("stopping never deletes local or remote files", async () => {
+    const kv = new NatsKvDouble();
+    const vault = new VaultDouble();
+    vault.write("Team/plan.md", enc("draft"));
+    const { shared } = await session(kv, vault);
+    await shared.start();
+    await wait();
+    await shared.stop();
+    expect(vault.read("Team/plan.md")).toBeDefined();
+    const records = kv.list().filter((entry) => entry.key.startsWith("f.")).map((entry) => decodeRecord(entry.value));
+    expect(records.every((record) => !record.deleted)).toBe(true);
+  });
+
+  it("retries an offline connection and stops on authentication errors", async () => {
+    const kv = new NatsKvDouble();
+    let calls = 0;
+    const flaky = await session(kv, new VaultDouble(), {}, async () => { if (++calls < 2) throw new Error("connection refused"); return kv; });
+    await flaky.shared.start();
+    expect(flaky.shared.status.connectionState).toBe("OFFLINE");
+    await wait(60);
+    expect(flaky.connectFn).toHaveBeenCalledTimes(2);
+    expect(flaky.shared.connected).toBe(true);
+    await flaky.shared.stop();
+
+    const denied = await session(kv, new VaultDouble(), {}, async () => { throw new Error("Authorization Violation"); });
+    await denied.shared.start();
+    await wait(30);
+    expect(denied.connectFn).toHaveBeenCalledTimes(1);
+    expect(denied.shared.status.connectionState).toBe("AUTH_ERROR");
+    await denied.shared.stop();
+  });
+});
