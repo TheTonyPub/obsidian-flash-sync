@@ -102,6 +102,11 @@ export class LiveCollaboration {
       await this.release(session);
       throw error;
     }
+    if (this.closed) {
+      // The shared session shut down while this note was opening.
+      await this.release(session);
+      return undefined;
+    }
     const opened = session;
     let released = false;
     return {
