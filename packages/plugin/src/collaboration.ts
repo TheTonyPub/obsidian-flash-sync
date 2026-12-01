@@ -11,7 +11,7 @@ export interface CollaborationSettings {
   passwordSecretKey: string;
   displayName: string;
   color: string;
-  /** Optional S3 only for the shared folder; the personal S3 is never reused. Empty endpoint means off. */
+  /** The team's S3, required while the shared folder is enabled; the personal S3 is never reused. */
   s3Endpoint: string;
   s3Bucket: string;
   s3Region: string;
@@ -77,16 +77,14 @@ export function validateCollaboration(settings: CollaborationSettings, hasPasswo
   if (!settings.username.trim()) errors.username = "Enter your member login.";
   if (!hasPassword) errors.password = "Enter your member password.";
   if (settings.color && !colorPattern.test(settings.color)) errors.color = "Use a color like #0090ff.";
-  const s3Started = Boolean(settings.s3Endpoint || settings.s3Bucket || settings.s3AccessKeyId || hasS3Secret);
-  if (s3Started) {
-    let secure = false;
-    try { const url = new URL(settings.s3Endpoint); secure = url.protocol === "https:" && !url.username && !url.password; } catch { /* reported below */ }
-    if (!secure) errors.s3Endpoint = "Enter an HTTPS endpoint without embedded credentials.";
-    if (!settings.s3Bucket.trim()) errors.s3Bucket = "Bucket is required.";
-    if (!settings.s3Region.trim()) errors.s3Region = "Region is required.";
-    if (!settings.s3AccessKeyId.trim()) errors.s3AccessKeyId = "Access key ID is required.";
-    if (!hasS3Secret) errors.s3Secret = "Secret access key is required.";
-  }
+  // One S3 serves the whole team, so a shared folder cannot be enabled without it.
+  let secure = false;
+  try { const url = new URL(settings.s3Endpoint); secure = url.protocol === "https:" && !url.username && !url.password; } catch { /* reported below */ }
+  if (!secure) errors.s3Endpoint = "Enter the team's HTTPS S3 endpoint without embedded credentials.";
+  if (!settings.s3Bucket.trim()) errors.s3Bucket = "Bucket is required.";
+  if (!settings.s3Region.trim()) errors.s3Region = "Region is required.";
+  if (!settings.s3AccessKeyId.trim()) errors.s3AccessKeyId = "Access key ID is required.";
+  if (!hasS3Secret) errors.s3Secret = "Secret access key is required.";
   return errors;
 }
 

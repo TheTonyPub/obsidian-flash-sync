@@ -267,7 +267,7 @@ describe("plugin configuration import", () => {
 
 describe("member invitation import", () => {
   const invitation: TransferConfig = { ...transfer, vaultId: "team", username: "fos-vault-team@anna", natsPassword: "member-secret",
-    s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1", s3AccessKeyId: "", s3SecretKey: "", member: "anna" };
+    s3Endpoint: "https://s3.team.example", s3Bucket: "team", s3Region: "eu-west-1", s3AccessKeyId: "team-key", s3SecretKey: "team-s3-secret", member: "anna" };
 
   it("configures the shared folder without touching personal settings or the vault binding", async () => {
     const { app, secretStorage } = createApp();
@@ -280,10 +280,23 @@ describe("member invitation import", () => {
     expect(outcome.kind).toBe("connection-error");
     expect(plugin.config).toMatchObject({ vaultId: "OLD_VAULT", boundVaultId: "OLD_VAULT", username: "old-user", passwordSecretKey: "old-password" });
     expect(plugin.config.collaboration).toMatchObject({ enabled: true, folder: "Team", vaultId: "team", username: "fos-vault-team@anna", displayName: "anna" });
+    expect(plugin.config.collaboration).toMatchObject({ s3Endpoint: "https://s3.team.example", s3Bucket: "team", s3Region: "eu-west-1", s3AccessKeyId: "team-key" });
     expect(secretStorage.setSecret).toHaveBeenCalledWith(expect.stringMatching(/^flash-sync-shared-/), "member-secret");
+    expect(secretStorage.setSecret).toHaveBeenCalledWith(expect.stringMatching(/^flash-sync-shared-s3-/), "team-s3-secret");
+    expect(plugin.config.s3Endpoint).toBe("");
     expect(JSON.stringify(pluginInstances.at(-1)?.savedData)).not.toContain("member-secret");
+    expect(JSON.stringify(pluginInstances.at(-1)?.savedData)).not.toContain("team-s3-secret");
     expect(connectVault).toHaveBeenCalledWith(expect.objectContaining({ vaultId: "team", bucket: "OBS_team_FILES" }), expect.anything(), expect.anything(), expect.anything());
     await (plugin as unknown as { shared?: { stop(): Promise<void> } }).shared?.stop();
+  });
+
+  it("saves the login but does not enable collaboration when the invitation has no S3", async () => {
+    const { app } = createApp();
+    const plugin = new EasySyncPlugin(app as never, {} as never);
+    configure(plugin);
+    await expect(plugin.importCollaboration({ ...invitation, s3Endpoint: "", s3Bucket: "", s3AccessKeyId: "", s3SecretKey: "" }, "Team"))
+      .rejects.toThrow("no S3 settings");
+    expect(plugin.config.collaboration).toMatchObject({ enabled: false, folder: "Team", username: "fos-vault-team@anna" });
   });
 
   it("keeps the shared folder out of personal sync only while collaboration is enabled", async () => {

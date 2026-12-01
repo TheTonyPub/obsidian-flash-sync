@@ -74,9 +74,9 @@ export class CollaborationSection {
       this.rows.set("password", { row: passwordRow, input: text.inputEl });
     });
 
-    groupHeading(panel, "File storage (optional)", "image");
-    panel.createEl("p", { cls: "flash-sync-group-desc", text: "Images and files larger than the inline limit in the shared folder go " +
-      "through S3. Set a separate S3 for the team here; your personal S3 is never used. Left empty, those files stay on each device — notes still sync." });
+    groupHeading(panel, "File storage", "image");
+    panel.createEl("p", { cls: "flash-sync-group-desc", text: "Required. One S3 is shared by everyone in the team: images, other files and " +
+      "large notes in the shared folder are stored there. Use the same values as your teammates; your personal S3 is never used." });
     const storage = panel.createDiv({ cls: "flash-sync-card" });
     this.text(storage, "s3Endpoint", "Endpoint", String(value("s3Endpoint") ?? ""), "https://s3.example.com");
     this.text(storage, "s3Bucket", "Bucket", String(value("s3Bucket") ?? ""));

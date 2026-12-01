@@ -10,7 +10,8 @@ import { indexedDBDouble, NatsKvDouble, VaultDouble } from "../doubles/index.js"
 const enc = (value: string) => new TextEncoder().encode(value);
 const settings = (patch: Partial<CollaborationSettings> = {}): CollaborationSettings => ({
   enabled: true, folder: "Team", vaultId: "team", server: "wss://sync.example.test", username: "fos-vault-team@anna",
-  passwordSecretKey: "flash-sync-shared-1", displayName: "", color: "", s3Endpoint: "", s3Bucket: "", s3Region: "", s3AccessKeyId: "", s3SecretKeySecretKey: "", ...patch,
+  passwordSecretKey: "flash-sync-shared-1", displayName: "", color: "", s3Endpoint: "https://s3.team.test", s3Bucket: "team", s3Region: "eu-west-1", s3AccessKeyId: "AKIA",
+  s3SecretKeySecretKey: "flash-sync-shared-s3-1", ...patch,
 });
 const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -36,24 +37,25 @@ describe("collaboration settings", () => {
 
   it("validates only when enabled and refuses the personal vault", () => {
     expect(validateCollaboration(settings({ enabled: false, folder: "" }), false, "personal")).toEqual({});
-    expect(validateCollaboration(settings(), true, "personal")).toEqual({});
-    const errors = validateCollaboration(settings({ folder: ".x", vaultId: "personal", server: "http://x", username: "" }), false, "personal");
+    expect(validateCollaboration(settings(), true, "personal", true)).toEqual({});
+    const errors = validateCollaboration(settings({ folder: ".x", vaultId: "personal", server: "http://x", username: "" }), false, "personal", true);
     expect(Object.keys(errors).sort()).toEqual(["folder", "password", "server", "username", "vaultId"]);
   });
 });
 
 describe("collaboration S3 settings", () => {
-  const s3 = { s3Endpoint: "https://s3.team.test", s3Bucket: "team", s3Region: "eu-west-1", s3AccessKeyId: "AKIA" };
+  const empty = { s3Endpoint: "", s3Bucket: "", s3Region: "", s3AccessKeyId: "", s3SecretKeySecretKey: "" };
 
-  it("is off by default and needs every field once started", () => {
-    expect(sanitizeCollaboration({})).toMatchObject({ s3Endpoint: "", s3Bucket: "", s3Region: "", s3AccessKeyId: "", s3SecretKeySecretKey: "" });
-    expect(validateCollaboration(settings(), true, "personal")).toEqual({});
-    expect(Object.keys(validateCollaboration(settings({ s3Endpoint: "https://s3.team.test" }), true, "personal")).sort())
-      .toEqual(["s3AccessKeyId", "s3Bucket", "s3Region", "s3Secret"]);
-    expect(validateCollaboration(settings(s3), true, "personal", true)).toEqual({});
-    expect(validateCollaboration(settings({ ...s3, s3Endpoint: "http://s3.team.test" }), true, "personal", true)).toHaveProperty("s3Endpoint");
-    expect(sharedS3Configured(settings({ ...s3, s3SecretKeySecretKey: "key" }))).toBe(true);
-    expect(sharedS3Configured(settings(s3))).toBe(false);
+  it("is empty by default and required once collaboration is enabled", () => {
+    expect(sanitizeCollaboration({})).toMatchObject(empty);
+    expect(validateCollaboration(settings({ ...empty, enabled: false }), false, "personal")).toEqual({});
+    expect(Object.keys(validateCollaboration(settings(empty), true, "personal")).sort())
+      .toEqual(["s3AccessKeyId", "s3Bucket", "s3Endpoint", "s3Region", "s3Secret"]);
+    expect(validateCollaboration(settings(), true, "personal", true)).toEqual({});
+    expect(validateCollaboration(settings({ s3Endpoint: "http://s3.team.test" }), true, "personal", true)).toHaveProperty("s3Endpoint");
+    expect(validateCollaboration(settings(), true, "personal", false)).toHaveProperty("s3Secret");
+    expect(sharedS3Configured(settings())).toBe(true);
+    expect(sharedS3Configured(settings({ s3SecretKeySecretKey: "" }))).toBe(false);
   });
 });
 

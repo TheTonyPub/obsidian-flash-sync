@@ -514,7 +514,8 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     }
     const collaboration = this.config.collaboration;
     const hasPassword = Boolean(collaboration.passwordSecretKey && this.app.secretStorage.getSecret(collaboration.passwordSecretKey));
-    if (!collaboration.enabled || Object.keys(validateCollaboration(collaboration, hasPassword, this.config.vaultId)).length) {
+    const hasS3Secret = Boolean(collaboration.s3SecretKeySecretKey && this.app.secretStorage.getSecret(collaboration.s3SecretKeySecretKey));
+    if (!collaboration.enabled || Object.keys(validateCollaboration(collaboration, hasPassword, this.config.vaultId, hasS3Secret)).length) {
       this.settingsTab?.onApplied(this.config, "collaboration");
       return;
     }
@@ -587,9 +588,18 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
   /** Joins a shared vault from a member import payload; personal settings and the vault binding stay unchanged. */
   async importCollaboration(transfer: TransferConfig, folder: string): Promise<SettingsApplyResult> {
     if (!transfer.member) throw new Error("This transfer code is not a member invitation");
-    return this.applyCollaboration({ enabled: true, folder, vaultId: transfer.vaultId, server: transfer.server,
+    const update: CollaborationUpdate = { enabled: true, folder, vaultId: transfer.vaultId, server: transfer.server,
       username: transfer.username, password: transfer.natsPassword,
-      displayName: this.config.collaboration.displayName || transfer.member });
+      displayName: this.config.collaboration.displayName || transfer.member };
+    if (transfer.s3Endpoint) {
+      Object.assign(update, { s3Endpoint: transfer.s3Endpoint, s3Bucket: transfer.s3Bucket, s3Region: transfer.s3Region,
+        s3AccessKeyId: transfer.s3AccessKeyId, s3Secret: transfer.s3SecretKey });
+    } else if (!sharedS3Configured(this.config.collaboration)) {
+      // The team S3 is required; keep the connection details and let the member add it in Collaboration.
+      await this.applyCollaboration({ ...update, enabled: false });
+      throw new Error("This invitation has no S3 settings. Your login is saved; enter the team S3 in Collaboration, then turn collaboration on.");
+    }
+    return this.applyCollaboration(update);
   }
 
   previewScope(scope: ScopeUpdate): { inScope: number; outScope: number; outSamples: string[] } {
