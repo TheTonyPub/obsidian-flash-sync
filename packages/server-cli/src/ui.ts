@@ -106,6 +106,11 @@ export function formatVaultResult(result: unknown, color = false): string {
     const row = (values: string[]): string => values.map((value, index) => value.padEnd(widths[index])).join("  ").trimEnd();
     return [paint(row(["VAULT ID", "STORAGE", "HISTORY", "REPLICAS"]), ansi.cyan, color), ...rows.map((item) => row([sanitizeLabel(item.vaultId), sanitizeLabel(item.storage), String(item.history), String(item.replicas)]))].join("\n");
   }
+  if (result && typeof result === "object" && "storage" in result && !("vaultId" in result) && !("bucket" in result)) {
+    const storage = (result as { storage: { s3Endpoint: string; s3Bucket: string; s3Region: string; s3AccessKeyId: string } | null }).storage;
+    return storage ? `Team S3: ${sanitizeLabel(storage.s3Endpoint)} bucket ${sanitizeLabel(storage.s3Bucket)} (${sanitizeLabel(storage.s3Region)}), key ${sanitizeLabel(storage.s3AccessKeyId)}, secret stored`
+      : paint("No team S3 stored for this vault.", ansi.cyan, color);
+  }
   if (result && typeof result === "object" && "verified" in result) return paint("Vault access verified.", ansi.green, color);
   if (result && typeof result === "object" && "bucket" in result) {
     const created = "created" in result && Boolean(result.created);
