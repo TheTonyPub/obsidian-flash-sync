@@ -12,6 +12,8 @@ export interface HandoffConfig {
   s3SecretKey: string;
   inlineLimit: number;
   encryptionPhrase?: string;
+  /** Shared-vault member; the plugin then configures its shared folder instead of the personal vault. */
+  member?: string;
 }
 
 export interface HandoffResult { uri: string; qr: string; }
@@ -22,7 +24,8 @@ function validate(config: HandoffConfig): void {
   ];
   if (strings.some((field) => typeof config[field] !== "string") || !/^[A-Za-z0-9_-]+$/.test(config.vaultId)
     || !config.server.startsWith("wss://") || (config.s3Endpoint !== "" && !config.s3Endpoint.startsWith("https://"))
-    || !Number.isSafeInteger(config.inlineLimit) || config.inlineLimit <= 0 || (config.encryptionPhrase !== undefined && typeof config.encryptionPhrase !== "string")) {
+    || !Number.isSafeInteger(config.inlineLimit) || config.inlineLimit <= 0 || (config.encryptionPhrase !== undefined && typeof config.encryptionPhrase !== "string")
+    || (config.member !== undefined && (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(config.member) || config.username !== `fos-vault-${config.vaultId}@${config.member}`))) {
     throw new Error("Invalid import handoff configuration");
   }
 }
@@ -47,6 +50,7 @@ export async function buildImportHandoff(
     vaultId: config.vaultId, server: config.server, username: config.username, natsPassword: config.password,
     s3Endpoint: config.s3Endpoint, s3Bucket: config.s3Bucket, s3Region: config.s3Region,
     s3AccessKeyId: config.s3AccessKeyId, s3SecretKey: config.s3SecretKey, inlineLimit: config.inlineLimit,
+    ...(config.member === undefined ? {} : { member: config.member }),
   }));
   const phrase = config.encryptionPhrase ?? "";
   const payload = phrase === "" ? `2.${Buffer.from(plain).toString("base64url")}` : await encryptedPayload(plain, phrase);

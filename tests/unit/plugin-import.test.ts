@@ -12,6 +12,7 @@ vi.mock("../../packages/plugin/src/connection.js", async (importOriginal) => {
 });
 
 import EasySyncPlugin from "../../packages/plugin/src/main.js";
+import { DEFAULT_COLLABORATION } from "../../packages/plugin/src/collaboration.js";
 
 const transfer: TransferConfig = {
   vaultId: "VAULT_A", server: "wss://sync.example.com", username: "alice", natsPassword: "nats-secret",
@@ -33,7 +34,7 @@ function configure(plugin: EasySyncPlugin, boundVaultId = "") {
   plugin.config = {
     vaultId: "OLD_VAULT", boundVaultId, deviceId: "device", server: "wss://old.example.com", username: "old-user",
     passwordSecretKey: "old-password", s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1", s3AccessKeyId: "",
-    s3SecretKeySecretKey: "", inlineLimit: 262144, debugLogging: false, statusBarMode: "extended", scopeMode: "exclude", scopePatterns: "", skipJunk: true,
+    s3SecretKeySecretKey: "", inlineLimit: 262144, debugLogging: false, statusBarMode: "extended", scopeMode: "exclude", scopePatterns: "", skipJunk: true, collaboration: { ...DEFAULT_COLLABORATION },
   };
 }
 
@@ -261,5 +262,45 @@ describe("plugin configuration import", () => {
     await Promise.all([retry, apply]);
 
     expect(plugin.config.server).toBe("wss://submitted.example.com");
+  });
+});
+
+describe("member invitation import", () => {
+  const invitation: TransferConfig = { ...transfer, vaultId: "team", username: "fos-vault-team@anna", natsPassword: "member-secret",
+    s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1", s3AccessKeyId: "", s3SecretKey: "", member: "anna" };
+
+  it("configures the shared folder without touching personal settings or the vault binding", async () => {
+    const { app, secretStorage } = createApp();
+    const plugin = new EasySyncPlugin(app as never, {} as never);
+    configure(plugin, "OLD_VAULT");
+    const decoded = await decryptTransfer(await encryptTransfer(invitation, ""), "");
+
+    const outcome = await plugin.importCollaboration(decoded, "Team");
+
+    expect(outcome.kind).toBe("connection-error");
+    expect(plugin.config).toMatchObject({ vaultId: "OLD_VAULT", boundVaultId: "OLD_VAULT", username: "old-user", passwordSecretKey: "old-password" });
+    expect(plugin.config.collaboration).toMatchObject({ enabled: true, folder: "Team", vaultId: "team", username: "fos-vault-team@anna", displayName: "anna" });
+    expect(secretStorage.setSecret).toHaveBeenCalledWith(expect.stringMatching(/^flash-sync-shared-/), "member-secret");
+    expect(JSON.stringify(pluginInstances.at(-1)?.savedData)).not.toContain("member-secret");
+    expect(connectVault).toHaveBeenCalledWith(expect.objectContaining({ vaultId: "team", bucket: "OBS_team_FILES" }), expect.anything(), expect.anything(), expect.anything());
+    await (plugin as unknown as { shared?: { stop(): Promise<void> } }).shared?.stop();
+  });
+
+  it("keeps the shared folder out of personal sync only while collaboration is enabled", async () => {
+    const { app } = createApp();
+    const plugin = new EasySyncPlugin(app as never, {} as never);
+    configure(plugin);
+    const matcher = (config: typeof plugin.config) => (plugin as unknown as { scopeMatcher(c: typeof config): (p: string) => boolean }).scopeMatcher(config);
+    const shared = { ...plugin.config, collaboration: { ...plugin.config.collaboration, enabled: true, folder: "Team" } };
+    expect(matcher(shared)("Team/plan.md")).toBe(false);
+    expect(matcher(shared)("Teamwork/plan.md")).toBe(true);
+    expect(matcher({ ...shared, collaboration: { ...shared.collaboration, enabled: false } })("Team/plan.md")).toBe(true);
+  });
+
+  it("refuses a personal transfer code as an invitation", async () => {
+    const { app } = createApp();
+    const plugin = new EasySyncPlugin(app as never, {} as never);
+    configure(plugin);
+    await expect(plugin.importCollaboration({ ...invitation, member: undefined }, "Team")).rejects.toThrow("not a member invitation");
   });
 });

@@ -1,7 +1,8 @@
-import { Kvm, type KV } from "@nats-io/kv";
+import { KvWatchInclude, Kvm, type KV } from "@nats-io/kv";
 import { AckPolicy, DeliverPolicy, jetstream, jetstreamManager } from "@nats-io/jetstream";
 import { wsconnect, type NatsConnection } from "@nats-io/nats-core";
 import { errorSummary, type PluginLogger } from "./diagnostics.js";
+import type { LiveEntry, LivePort } from "./live/live-transport.js";
 
 export interface VaultConnectionConfig {
   vaultId: string;
@@ -50,6 +51,8 @@ export interface KvPort {
   openSnapshotSession?(): KvSnapshotSession | Promise<KvSnapshotSession>;
   create?(key: string, value: Uint8Array): number | Promise<number>;
   update?(key: string, value: Uint8Array, revision: number): number | Promise<number>;
+  /** Live editing keys and presence subjects on the same connection; absent on ports without them. */
+  livePort?(vaultId: string): LivePort;
   close?(): Promise<void>;
 }
 
@@ -180,7 +183,8 @@ export class NatsKvAdapter implements KvPort {
     const startedAt = performance.now();
     const keys: string[] = [];
     for await (const key of await this.kv.keys()) {
-      keys.push(key);
+      // Live editing state is read per open note, never during file discovery.
+      if (!key.startsWith("y.")) keys.push(key);
     }
     // KV keys only returns names, so retrieving their values serially makes a
     // reconciliation take one round trip per file. Keep the result ordered by
@@ -320,6 +324,45 @@ export class NatsKvAdapter implements KvPort {
       if (created && consumerName) await manager.consumers.delete(stream, consumerName).catch(() => false);
       throw error;
     }
+  }
+
+  livePort(vaultId: string): LivePort {
+    const kv = this.kv;
+    const connection = this.connection;
+    const logger = this.logger;
+    const subjectPrefix = `fos.live.${vaultId}.`;
+    const guard = (subject: string): void => {
+      if (!subject.startsWith(subjectPrefix)) throw new Error("Live subject outside this vault");
+    };
+    return {
+      get: (key) => this.get(key),
+      put: (key, value) => kv.put(key, value),
+      create: (key, value) => kv.create(key, value),
+      update: (key, value, revision) => kv.update(key, value, revision),
+      purge: (key) => kv.purge(key),
+      keys: async (prefix) => {
+        const keys: string[] = [];
+        for await (const key of await kv.keys(`${prefix}>`)) keys.push(key);
+        return keys;
+      },
+      watchPrefix: async (prefix, listener: (entry: LiveEntry) => void) => {
+        const iterator = await kv.watch({ key: `${prefix}>`, include: KvWatchInclude.UpdatesOnly });
+        void (async () => {
+          for await (const entry of iterator) {
+            listener({ key: entry.key, value: entry.operation === "PUT" ? entry.value : undefined, revision: entry.revision });
+          }
+        })().catch((error: unknown) => logger?.error("nats.live_watch_failed", error));
+        return () => iterator.stop();
+      },
+      publish: (subject, data) => { guard(subject); connection.publish(subject, data); },
+      subscribe: (subject, listener) => {
+        guard(subject);
+        const subscription = connection.subscribe(subject);
+        void (async () => { for await (const message of subscription) listener(message.data); })()
+          .catch((error: unknown) => logger?.error("nats.live_subscribe_failed", error));
+        return () => subscription.unsubscribe();
+      },
+    };
   }
 
   async watch(listener: (entry: { key: string; value: Uint8Array; revision: number }) => void): Promise<() => void> {

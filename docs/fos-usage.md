@@ -113,6 +113,21 @@ Press Enter at the optional handoff phrase prompt to create explicit plaintext v
 
 After a rotation, import the new handoff on each device; the old credential no longer authenticates. Revoking a vault user removes only that vault's retained record after successful server revocation, so later `fos import` requires a new rotation with `--keep`.
 
+## Shared vaults and members
+
+A shared vault is an ordinary vault that several people join, each with their own login. Add one member per person:
+
+```sh
+sudo fos vault add --vault-id team --member anna
+sudo fos vault add --vault-id team --member boris --keep
+```
+
+A member name uses 1 to 32 lowercase letters, digits, `_` or `-`. The member's NATS user is `fos-vault-<vaultId>@<member>`, with the same bucket permissions as the vault user and no administration rights. The first `add` creates the bucket if it is missing. Each member gets a separate one-time handoff with an invitation link and QR code; in Obsidian it configures **Settings → Collaboration** and leaves the person's personal sync untouched.
+
+`rotate`, `revoke`, `verify` and `import` accept the same `--member NAME` and affect only that member. `--keep` retains a member credential in its own protected record (`vaults/<vaultId>@<member>.json`), so `sudo fos import --vault-id team --member anna` can regenerate that member's invitation later.
+
+Every vault and member user can also publish and subscribe on `fos.live.<vaultId>.>`, which carries ephemeral collaboration traffic such as cursors and is never stored. Installations created before this release gain those subjects the next time any vault user is added, rotated or revoked, because `fos` re-renders the whole managed authorization block.
+
 ## Day-to-day commands
 
 ```sh

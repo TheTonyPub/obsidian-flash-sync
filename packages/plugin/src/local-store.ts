@@ -25,6 +25,8 @@ export interface OutboxOperation {
   baseHash?: string;
   basePath?: string;
   predecessorOperationId?: string;
+  /** Rename of a note open for live editing; its record is marked live so live clients keep their text. */
+  live?: boolean;
   retryCount: number;
   lastError?: string;
   nextAttemptAt?: number;
@@ -62,6 +64,24 @@ export interface ConflictHistoryEntry {
   [key: string]: string | number | boolean | undefined;
 }
 
+/** A local Yjs update persisted before it is published to the shared vault. */
+export interface LiveOutboxEntry {
+  id: string;
+  fileId: string;
+  update: Uint8Array;
+  createdAt: number;
+}
+
+/** Cached Yjs state of a live note, so it opens offline; `base` is the last text known to equal the file. */
+export interface LiveDocRecord {
+  fileId: string;
+  state: Uint8Array;
+  base?: { text: string; state: Uint8Array };
+  /** State when nothing local was waiting to publish; the base for judging offline changes. */
+  synced?: Uint8Array;
+  updatedAt: number;
+}
+
 function request<T>(value: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     value.onsuccess = () => resolve(value.result);
@@ -81,7 +101,7 @@ export class LocalStore {
   private constructor(private readonly database: IDBDatabase) {}
 
   static async open(name: string, factory: IDBFactory = indexedDB): Promise<LocalStore> {
-    const opening = factory.open(name, 3);
+    const opening = factory.open(name, 4);
     opening.onupgradeneeded = () => {
       const database = opening.result;
       if (!database.objectStoreNames.contains("files")) {
@@ -97,6 +117,13 @@ export class LocalStore {
       }
       if (!database.objectStoreNames.contains("conflict-history")) {
         database.createObjectStore("conflict-history", { keyPath: "id", autoIncrement: true });
+      }
+      if (!database.objectStoreNames.contains("live-outbox")) {
+        const live = database.createObjectStore("live-outbox", { keyPath: "id" });
+        live.createIndex("fileId", "fileId");
+      }
+      if (!database.objectStoreNames.contains("live-docs")) {
+        database.createObjectStore("live-docs", { keyPath: "fileId" });
       }
     };
     return new LocalStore(await request(opening));
@@ -279,6 +306,40 @@ export class LocalStore {
     const store = transaction.objectStore("outbox");
     const operation = await request<OutboxOperation | undefined>(store.get(operationId));
     if (operation) store.put({ ...operation, retryCount: operation.retryCount + 1, lastError: error, nextAttemptAt });
+    await done;
+  }
+
+  async queueLive(entry: LiveOutboxEntry): Promise<void> {
+    const transaction = this.database.transaction("live-outbox", "readwrite");
+    const done = complete(transaction);
+    transaction.objectStore("live-outbox").put({ ...entry, update: entry.update.slice() });
+    await done;
+  }
+
+  /** Pending live updates, oldest first; all notes when `fileId` is omitted. */
+  async liveOutbox(fileId?: string): Promise<LiveOutboxEntry[]> {
+    const store = this.database.transaction("live-outbox").objectStore("live-outbox");
+    const entries = await request<LiveOutboxEntry[]>(fileId ? store.index("fileId").getAll(fileId) : store.getAll());
+    return entries.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  }
+
+  async confirmLive(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const transaction = this.database.transaction("live-outbox", "readwrite");
+    const done = complete(transaction);
+    const store = transaction.objectStore("live-outbox");
+    for (const id of ids) store.delete(id);
+    await done;
+  }
+
+  async getLiveDoc(fileId: string): Promise<LiveDocRecord | undefined> {
+    return request<LiveDocRecord | undefined>(this.database.transaction("live-docs").objectStore("live-docs").get(fileId));
+  }
+
+  async putLiveDoc(record: LiveDocRecord): Promise<void> {
+    const transaction = this.database.transaction("live-docs", "readwrite");
+    const done = complete(transaction);
+    transaction.objectStore("live-docs").put(record);
     await done;
   }
 }

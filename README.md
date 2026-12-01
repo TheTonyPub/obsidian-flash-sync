@@ -23,6 +23,7 @@ For repository setup, branch rules, PR checks, and the full release cycle, read 
 - [Configure an existing vault](#configure-an-existing-vault)
 - [S3 is optional](#s3-is-optional)
 - [Choose what syncs](#choose-what-syncs)
+- [Work together in a shared folder](#work-together-in-a-shared-folder)
 - [Check connection](#check-connection)
 - [Server bootstrap CLI](#server-bootstrap-cli)
 - [Features](#features)
@@ -89,6 +90,35 @@ Obsidian shows visible folders such as `venv`, `node_modules` or `__pycache__`, 
 - **Only sync selected files** flips the list: only paths that match a pattern sync, for example `*.md` and `Attachments/`. With no patterns, nothing syncs.
 
 The scope is stored per device and is not sent to the server, so other devices keep their own rules. A file that falls outside the scope is left as it is on this device and on the server: nothing is deleted, and later edits stop syncing. Changes queued for such a file are held, shown in **Sync** as "held by sync scope", and resume if the file comes back into scope. Files already uploaded stay on the server until you remove them.
+
+## Work together in a shared folder
+
+Several people can work in one folder of their vaults. The folder syncs with a shared vault on your server, while the rest of each vault stays personal.
+
+1. The server administrator creates the shared vault once and adds one member per person, for example `sudo fos vault add --vault-id team --member anna`. Each member gets their own login (`fos-vault-team@anna`), password and invitation link or QR code. See [Shared vaults and members](docs/fos-usage.md#shared-vaults-and-members).
+2. Each person opens their invitation link, or selects **Settings → Collaboration → Paste invitation**, chooses a folder such as `Team`, and selects **Join and connect**. The folder name may differ between people; the contents are the same.
+3. Under **Collaboration**, each person can set a display name and pick one of 16 cursor colors. Anyone who doesn't pick one gets a random color, which is then kept.
+
+How it behaves:
+
+- Personal sync skips the shared folder. Turning collaboration on or off, or changing the folder, never deletes files on this device or on the server.
+- Notes already in the folder are added to the shared vault on the first sync. Moving a note out of the folder removes it from the shared vault and keeps it in your personal vault; moving a note in shares it.
+- Offline edits, renames, deletes and conflict copies work as in personal sync. A conflict copy is named after the member who made it, for example `plan.conflict-anna-….md`.
+- Revoking one member (`fos vault revoke --vault-id team --member anna`) does not affect anyone else.
+
+### Edit the same note at the same time
+
+When several members have the same Markdown note open, their typing merges as they type, like in an online document editor. Each editor shows the other members' cursors and selections in their colors, with the display name always shown above each cursor, and the status bar lists who else has the note open. Nobody gets a conflict copy for typing at the same time.
+
+- Undo reverts only your own typing.
+- Renaming or moving an open note within the folder keeps live editing and cursors.
+- In tables shown in Live Preview, the cell another member is typing in is outlined in their color with their name.
+- A member who closes the note or goes offline disappears from the others within 30 seconds. Cursors and presence are sent live and never stored.
+- If you keep typing offline, your changes are kept on this device and merge when you reconnect. If someone else changed the same words in the meantime, the note switches to the version from the server, and your offline version is saved on this device in the `Flash Sync Conflict Reviews` folder with your additions ==highlighted== and removals ~~struck through~~. A notice links to it.
+- When typing pauses, the merged text is saved as an ordinary Markdown file in the shared vault. Members who don't have the note open, older plugin versions and backups get that file as usual.
+- An edit made while the note was closed (for example in another app) merges into the live note instead of replacing it.
+- Live editing starts once the note has synced at least once. A brand-new note, or one with edits still waiting to upload, uses ordinary file sync until it catches up.
+- Attachments and notes over the inline limit (512 KiB) sync as files only.
 
 ## Check connection
 

@@ -10,7 +10,11 @@
     "@nats-io/jetstream": "^3.4.0",
     "@nats-io/kv": "^3.4.0",
     "@nats-io/nats-core": "^3.4.0",
+    "lib0": "^0.2.120",
     "node-diff3": "^3.2.1",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "y-codemirror.next": "^0.3.5",
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.27"
   }
 }

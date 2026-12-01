@@ -26,6 +26,12 @@ const liveText: RemoteFileRecord = {
 };
 
 describe("remote record codec", () => {
+  it("accepts an optional member in the origin and rejects an invalid one", () => {
+    const withMember = { ...liveText, origin: { ...liveText.origin, member: "anna" } };
+    expect(decodeRecord(encodeRecord(withMember)).origin.member).toBe("anna");
+    expect(() => encodeRecord({ ...liveText, origin: { ...liveText.origin, member: "Anna B" } })).toThrow("Invalid member");
+  });
+
   it("round trips a valid text record", () => {
     expect(decodeRecord(encodeRecord(liveText))).toEqual(liveText);
   });
