@@ -21,6 +21,8 @@ function adapter(initial: ManagedVaultUser[] = []): VaultUserAdapter & Record<"r
   } as never;
 }
 
+const teamStorage = { vaultId: "team", s3Endpoint: "https://s3.team.example", s3Bucket: "team", s3Region: "eu-west-1", s3AccessKeyId: "team-key", s3SecretKey: "team-secret" };
+
 const random = (size: number): Uint8Array => new Uint8Array(size).fill(9);
 
 describe("fos vault members", () => {
@@ -114,14 +116,28 @@ describe("fos vault --member wiring", () => {
     const writeVault = vi.fn().mockResolvedValue(undefined);
 
     await runVaultCommand(["add", "--mode", "native", "--vault-id", "team", "--member", "anna", "--secrets-output", "/root/anna", "--wss-endpoint", "wss://managed.example.test", "--keep"], {
-      ...base, credentialStore: { ...base.credentialStore, writeVault, vaultPath: (id: string, member?: string) => `/x/${id}@${member}.json` },
+      ...base, credentialStore: { ...base.credentialStore, writeVault, readStorage: async () => teamStorage, vaultPath: (id: string, member?: string) => `/x/${id}@${member}.json` },
       createAdapter: () => host, createVerificationAdapter: () => verify, secretOutput: output, renderHandoff,
     });
 
     expect(verify.authenticate).toHaveBeenCalledWith(expect.objectContaining({ username: "fos-vault-team@anna" }));
-    expect(renderHandoff).toHaveBeenCalledWith(expect.objectContaining({ vaultId: "team", member: "anna", username: "fos-vault-team@anna" }));
+    expect(renderHandoff).toHaveBeenCalledWith(expect.objectContaining({ vaultId: "team", member: "anna", username: "fos-vault-team@anna",
+      s3Endpoint: "https://s3.team.example", s3Bucket: "team", s3AccessKeyId: "team-key", s3SecretKey: "team-secret" }));
     expect(writeVault).toHaveBeenCalledWith("/x/team@anna.json", expect.objectContaining({ member: "anna", username: "fos-vault-team@anna" }), { owner: 0, mode: 0o600 });
     expect(output.writeFileAtomically).toHaveBeenCalledWith("/root/anna", expect.stringContaining("member anna"), { owner: 0, mode: 0o600 });
+  });
+
+  it("refuses a member without team S3 before creating any credential, unless told to skip it", async () => {
+    const { runVaultCommand } = await import("../../packages/server-cli/src/cli.js");
+    const host = adapter([owner]);
+    const args = ["add", "--mode", "native", "--vault-id", "team", "--member", "anna", "--secrets-output", "/root/anna", "--wss-endpoint", "wss://managed.example.test"];
+    const options = { ...base, credentialStore: { ...base.credentialStore, readStorage: async () => undefined }, createAdapter: () => host,
+      createVerificationAdapter: () => verification(), secretOutput: { writeFileAtomically: vi.fn().mockResolvedValue(undefined) },
+      renderHandoff: vi.fn().mockResolvedValue({ uri: "obsidian://x", qr: "QR" }) };
+    await expect(runVaultCommand(args, options)).rejects.toThrow("S3_STORAGE_REQUIRED");
+    expect(host.write).not.toHaveBeenCalled();
+    await runVaultCommand([...args, "--without-storage"], options);
+    expect(host.write).toHaveBeenCalled();
   });
 
   it("revokes only the named member and its retained record", async () => {
@@ -152,7 +168,7 @@ describe("fos vault --member wiring", () => {
     const renderHandoff = vi.fn().mockResolvedValue({ uri: "obsidian://x", qr: "QR" });
 
     await runImportCommand(["import", "--vault-id", "team", "--member", "anna"], {
-      credentialStore: { readVault, readAdministrator: base.credentialStore.readAdministrator }, renderHandoff, discloseInteractiveSecrets: vi.fn(),
+      credentialStore: { readVault, readStorage: async () => teamStorage, readAdministrator: base.credentialStore.readAdministrator }, renderHandoff, discloseInteractiveSecrets: vi.fn(),
     });
 
     expect(readVault).toHaveBeenCalledWith("team", "anna");

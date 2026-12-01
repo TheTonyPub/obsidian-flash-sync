@@ -4,7 +4,9 @@ import { memberFromUsername, presenceName, randomColor } from "./collaboration.j
 import { CONFLICT_REVIEW_FOLDER } from "./conflict-review-note.js";
 import { SyncStatus, type KvPort, type VaultConnectionConfig } from "./connection.js";
 import { errorSummary, type PluginLogger } from "./diagnostics.js";
+import type { BlobPort } from "./blob-storage.js";
 import type { LocalStore } from "./local-store.js";
+import { LiveRoster, rosterSubject, type RosterMember, type RosterOptions } from "./live/roster.js";
 import { LiveCollaboration, type LiveHandle } from "./live/live-collaboration.js";
 import type { OfflineVersions } from "./live/offline-conflict.js";
 import { MarkdownSyncEngine, type MarkdownVault } from "./markdown-sync.js";
@@ -135,11 +137,17 @@ export interface SharedFolderSessionOptions {
   /** Whole-vault port; the session narrows it to the shared folder. */
   vault: MarkdownVault;
   inlineLimit: number;
+  /** Optional S3 dedicated to the shared folder; without it, blob-dependent files stay local. */
+  blob?: BlobPort;
   connect(config: VaultConnectionConfig, status: SyncStatus): Promise<KvPort>;
   openStore(name: string): Promise<LocalStore>;
   logger?: PluginLogger;
   /** Delay before the next automatic attempt; undefined stops retrying. */
   retryDelay?(attempt: number): number | undefined;
+  /** Called when the list of connected members changes. */
+  onRosterChange?(): void;
+  /** Heartbeat timings; tests shorten them. */
+  roster?: RosterOptions;
   /** Called after each state change, for status bars and settings. */
   onChange?(): void;
   /** Offline typing in a shared note overlapped others' changes; `localPath` now shows the server's text. */
@@ -166,6 +174,9 @@ export class SharedFolderSession {
   private stopped = false;
   private starting?: Promise<void>;
   private live?: LiveCollaboration;
+  private roster?: LiveRoster;
+  private activePath?: string;
+  private stopRosterChange?: () => void;
   private generation = 0;
   private readonly unsubscribe: () => void;
 
@@ -237,6 +248,7 @@ export class SharedFolderSession {
     this.attempts++;
     this.status.connectionState = "CONNECTING";
     this.status.connectionError = "";
+    this.status.attachmentState = this.options.blob ? "CONFIGURED" : "NOT_CONFIGURED";
     this.status.connected = false;
     this.status.reconciled = false;
     this.status.refresh();
@@ -254,9 +266,17 @@ export class SharedFolderSession {
         batchMs: this.options.live?.batchMs, idleMs: this.options.live?.idleMs,
         onOfflineConflict: (path, versions) => this.options.onOfflineConflict?.(`${this.folder}/${path}`, versions) }) : undefined;
       this.live = live;
+      if (port) {
+        const roster = new LiveRoster(port, rosterSubject(settings.vaultId), { id: deviceId, name, color: settings.color || randomColor() }, this.options.roster);
+        this.roster = roster;
+        roster.setActivePath(this.activePath);
+        this.stopRosterChange = roster.onChange(() => this.options.onRosterChange?.());
+        roster.start();
+        this.options.onRosterChange?.();
+      }
       const engine = new MarkdownSyncEngine({ deviceId, member: this.member, vaultId: settings.vaultId,
         vault: new PrefixedVault(this.options.vault, this.folder), store, kv, status: this.status,
-        inlineLimit: this.options.inlineLimit, logger: this.options.logger,
+        inlineLimit: this.options.inlineLimit, logger: this.options.logger, blob: this.options.blob,
         live: live && { owns: (path) => live.owns(path), onRemoteText: (record, revision, previous) => live.onRemoteText(record, revision, previous) } });
       this.engine = engine;
       await engine.start();
@@ -296,7 +316,24 @@ export class SharedFolderSession {
     this.status.retrying = false;
   }
 
+  /** Connected members including you, or only you when the shared session is offline. */
+  members(): RosterMember[] {
+    if (this.roster) return this.roster.members();
+    const { settings, deviceId } = this.options;
+    return [{ id: deviceId, name: presenceName(settings) || deviceId, color: settings.color, path: this.activePath, self: true }];
+  }
+
+  /** The note in focus; paths outside the shared folder clear it. */
+  setActiveNote(localPath: string | undefined): void {
+    const inside = localPath && this.ownsPath(localPath) ? localPath.slice(this.folder.length + 1) : undefined;
+    this.activePath = inside;
+    this.roster?.setActivePath(inside);
+    if (!this.roster) this.options.onRosterChange?.();
+  }
+
   private async teardown(): Promise<void> {
+    this.stopRosterChange?.(); this.stopRosterChange = undefined;
+    this.roster?.stop(); this.roster = undefined;
     const live = this.live;
     this.live = undefined;
     if (live) { this.generation++; await live.close().catch(() => {}); }

@@ -12,6 +12,11 @@ const FIELD_HELP: Record<CollaborationField, string> = {
   username: "Your member login, like fos-vault-team@anna.",
   password: "Kept in Obsidian's keychain, never in plugin settings.",
   displayName: "Shown next to your cursor. Defaults to your member name.",
+  s3Endpoint: "HTTPS endpoint of the S3 service used only for the shared folder.",
+  s3Bucket: "Bucket for the shared folder's files.",
+  s3Region: "Region, for example us-east-1.",
+  s3AccessKeyId: "Access key ID of an account that can read and write this bucket.",
+  s3Secret: "Kept in Obsidian's keychain, never in plugin settings.",
   color: "Your cursor color for other members. If you don't pick one, a random color is chosen when you save.",
 };
 
@@ -69,6 +74,24 @@ export class CollaborationSection {
       this.rows.set("password", { row: passwordRow, input: text.inputEl });
     });
 
+    groupHeading(panel, "File storage", "image");
+    panel.createEl("p", { cls: "flash-sync-group-desc", text: "Required. One S3 is shared by everyone in the team: images, other files and " +
+      "large notes in the shared folder are stored there. Use the same values as your teammates; your personal S3 is never used." });
+    const storage = panel.createDiv({ cls: "flash-sync-card" });
+    this.text(storage, "s3Endpoint", "Endpoint", String(value("s3Endpoint") ?? ""), "https://s3.example.com");
+    this.text(storage, "s3Bucket", "Bucket", String(value("s3Bucket") ?? ""));
+    this.text(storage, "s3Region", "Region", String(value("s3Region") ?? ""), "us-east-1");
+    this.text(storage, "s3AccessKeyId", "Access key ID", String(value("s3AccessKeyId") ?? ""));
+    const secretRow = new Setting(storage).setName("Secret access key")
+      .setDesc(saved.s3SecretKeySecretKey ? `Saved. ${FIELD_HELP.s3Secret}` : FIELD_HELP.s3Secret);
+    secretRow.addText((text) => {
+      text.inputEl.type = "password";
+      text.inputEl.autocomplete = "new-password";
+      text.setPlaceholder(saved.s3SecretKeySecretKey ? "Leave empty to keep the saved key" : "");
+      text.onChange((next) => { this.draft.s3Secret = next; });
+      this.rows.set("s3Secret", { row: secretRow, input: text.inputEl });
+    });
+
     groupHeading(panel, "How others see you", "mouse-pointer-2");
     const you = panel.createDiv({ cls: "flash-sync-card" });
     this.text(you, "displayName", "Display name", String(value("displayName") ?? ""), presenceName(saved) || "Anna");
@@ -117,7 +140,7 @@ export class CollaborationSection {
     statusPill(this.statusEl, sharedFact(this.ctx.host.sharedStatus, this.ctx.host.config.collaboration.enabled));
   }
 
-  private text(parent: HTMLElement, field: Exclude<CollaborationField, "password" | "color">, name: string, initial: string, placeholder = ""): void {
+  private text(parent: HTMLElement, field: Exclude<CollaborationField, "password" | "color" | "s3Secret">, name: string, initial: string, placeholder = ""): void {
     const row = new Setting(parent).setName(name).setDesc(FIELD_HELP[field]);
     row.addText((text) => {
       text.setValue(initial).setPlaceholder(placeholder);
@@ -131,6 +154,7 @@ export class CollaborationSection {
   private async save(): Promise<void> {
     const update = { ...this.draft };
     if (!update.password) delete update.password;
+    if (!update.s3Secret) delete update.s3Secret;
     const outcome = await this.ctx.host.applyCollaboration(update);
     if (outcome.kind === "validation-error") { this.showErrors(outcome.errors); return; }
     if (outcome.kind === "persistence-error") { new Notice(`Could not save settings: ${outcome.message}`); return; }

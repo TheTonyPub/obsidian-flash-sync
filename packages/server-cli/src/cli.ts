@@ -8,7 +8,7 @@ import { planBackupSchedule, restoreCheck, runBackup, type BackupAdapter, type B
 import { previewLifecycle, runLifecycle, type LifecycleAdapter } from "./lifecycle.js";
 import { previewUpgrade, runUpgrade, type UpgradeAdapter } from "./upgrade.js";
 import { type HandoffConfig, type HandoffResult } from "./handoff-builder.js";
-import type { CredentialRecord, CredentialStore } from "./credential-store.js";
+import type { CredentialRecord, CredentialStore, StorageRecord } from "./credential-store.js";
 import type { CliPrompts } from "./prompts.js";
 
 export type InstallMode = "native" | "docker" | "podman";
@@ -111,7 +111,9 @@ export interface RunImportCommandOptions {
   unattended?: boolean;
 }
 
-export type VaultCommandResult = VaultCreateResult | readonly VaultBucket[] | VaultBucket | { verified: true; ownBucket: true; crossBucket: "not-tested" | "denied" } | undefined;
+export type RedactedStorage = Omit<StorageRecord, "s3SecretKey"> & { secret: "stored" };
+
+export type VaultCommandResult = { storage: RedactedStorage | null } | VaultCreateResult | readonly VaultBucket[] | VaultBucket | { verified: true; ownBucket: true; crossBucket: "not-tested" | "denied" } | undefined;
 
 export interface RunBackupCommandOptions {
   isRoot(): boolean;
@@ -154,6 +156,7 @@ export function cliHelp(): string {
     "Vault users: fos vault add|rotate --mode MODE --vault-id ID [--wss-endpoint wss://HOST] [--keep]",
     "Vault revoke: fos vault revoke --mode MODE --vault-id ID",
     "Shared-vault members: add --member NAME to vault add|rotate|revoke|verify or import; each member gets its own login and password.",
+    "Team S3: fos vault storage set|show|clear --vault-id ID [--s3-endpoint https://HOST --s3-bucket B --s3-region R --s3-access-key-id K --s3-secret-input PATH]; member handoffs need it unless --without-storage.",
     "Regenerate a retained vault handoff: fos import --vault-id ID [--member NAME] [--wss-endpoint wss://HOST] [--secrets-output PATH]",
     "",
     "Handoff endpoint order is --wss-endpoint, then the managed bootstrap endpoint. Interactive commands prompt if needed; unattended commands require an endpoint and --secrets-output.",
@@ -457,6 +460,60 @@ export async function runBootstrap(args: string[], options: RunBootstrapOptions)
   return { preview: plan.preview, applied: true, state };
 }
 
+const noS3 = { s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1", s3AccessKeyId: "", s3SecretKey: "" } as const;
+
+/** S3 fields for a handoff. A member handoff needs the team S3 unless the operator opts out explicitly. */
+async function handoffStorage(store: Partial<CredentialStore> | undefined, vaultId: string, member: string | undefined, without: boolean): Promise<typeof noS3 | Omit<StorageRecord, "vaultId">> {
+  if (member === undefined || without) return noS3;
+  const stored = await store?.readStorage?.(vaultId);
+  if (!stored) throw failure(`S3_STORAGE_REQUIRED: run fos vault storage set --vault-id ${vaultId} first, or pass --without-storage`);
+  return { s3Endpoint: stored.s3Endpoint, s3Bucket: stored.s3Bucket, s3Region: stored.s3Region, s3AccessKeyId: stored.s3AccessKeyId, s3SecretKey: stored.s3SecretKey };
+}
+
+function redactStorage(record: StorageRecord): RedactedStorage {
+  return { vaultId: record.vaultId, s3Endpoint: record.s3Endpoint, s3Bucket: record.s3Bucket, s3Region: record.s3Region,
+    s3AccessKeyId: record.s3AccessKeyId, secret: "stored" };
+}
+
+const storageFlags = ["--vault-id", "--s3-endpoint", "--s3-bucket", "--s3-region", "--s3-access-key-id", "--s3-secret-input"] as const;
+
+/** fos vault storage set|show|clear: the one S3 every member of a shared vault uses. Secrets come only from protected input. */
+async function runStorageCommand(args: string[], options: RunVaultCommandOptions): Promise<VaultCommandResult> {
+  const action = args[1];
+  if (action !== "set" && action !== "show" && action !== "clear") throw failure("VAULT_STORAGE_ACTION_REQUIRED");
+  const given = new Map<string, string>();
+  for (let index = 2; index < args.length; index += 1) {
+    const option = args[index]!;
+    if (!(storageFlags as readonly string[]).includes(option) || (action !== "set" && option !== "--vault-id")) throw failure(`UNKNOWN_VAULT_OPTION:${option}`);
+    given.set(option, value(args, index, option));
+    index += 1;
+  }
+  const vaultId = given.get("--vault-id");
+  if (!vaultId || validateVaultId(vaultId) !== true) throw failure("VAULT_ID_REQUIRED");
+  const store = options.credentialStore;
+  if (!store?.readStorage || !store.writeStorage || !store.removeStorage) throw failure("STORAGE_STORE_UNAVAILABLE");
+  if (action === "clear") { await store.removeStorage(vaultId); return { storage: null }; }
+  if (action === "show") {
+    const stored = await store.readStorage(vaultId);
+    if (!stored) return { storage: null };
+    return { storage: redactStorage(stored) };
+  }
+  const field = (flag: string, code: string): string => {
+    const text = given.get(flag)?.trim();
+    if (!text) throw failure(`${code}_REQUIRED`);
+    return text;
+  };
+  const endpoint = field("--s3-endpoint", "S3_ENDPOINT");
+  let secure = false;
+  try { const url = new URL(endpoint); secure = url.protocol === "https:" && !url.username && !url.password; } catch { /* rejected below */ }
+  if (!secure) throw failure("S3_ENDPOINT_INVALID");
+  const record: StorageRecord = { vaultId, s3Endpoint: endpoint, s3Bucket: field("--s3-bucket", "S3_BUCKET"), s3Region: field("--s3-region", "S3_REGION"),
+    s3AccessKeyId: field("--s3-access-key-id", "S3_ACCESS_KEY_ID"),
+    s3SecretKey: await protectedSecret(options, given.get("--s3-secret-input"), "S3 secret access key: ", "S3_SECRET") };
+  await store.writeStorage(record);
+  return { storage: redactStorage(record) };
+}
+
 function vaultOption(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
   return index < 0 ? undefined : value(args, index, name);
@@ -472,12 +529,12 @@ function validateVaultOptions(args: string[], action: VaultAction): void {
     list: ["--mode", "--admin-input"],
     create: ["--mode", "--vault-id", "--admin-input"],
     inspect: ["--mode", "--vault-id", "--admin-input"],
-    add: ["--mode", "--vault-id", "--member", "--admin-input", "--secrets-output", "--wss-endpoint", "--keep"],
-    rotate: ["--mode", "--vault-id", "--member", "--admin-input", "--secrets-output", "--wss-endpoint", "--keep"],
+    add: ["--mode", "--vault-id", "--member", "--admin-input", "--secrets-output", "--wss-endpoint", "--keep", "--without-storage"],
+    rotate: ["--mode", "--vault-id", "--member", "--admin-input", "--secrets-output", "--wss-endpoint", "--keep", "--without-storage"],
     revoke: ["--mode", "--vault-id", "--member", "--admin-input"],
     verify: ["--mode", "--vault-id", "--member", "--admin-input", "--vault-input", "--cross-vault-id"],
   };
-  const flags = new Set(["--keep"]);
+  const flags = new Set(["--keep", "--without-storage"]);
   for (let index = 1; index < args.length; index += 1) {
     const option = args[index]!;
     if (!allowed[action].includes(option)) throw failure(`UNKNOWN_VAULT_OPTION:${option}`);
@@ -550,9 +607,11 @@ export async function runImportCommand(args: string[], options: RunImportCommand
   let member: string | undefined;
   let endpoint: string | undefined;
   let output: string | undefined;
+  let withoutStorage = false;
   for (let index = 1; index < args.length; index += 1) {
     const option = args[index];
-    if (option === "--vault-id") { vaultId = value(args, index, option); index += 1; }
+    if (option === "--without-storage") withoutStorage = true;
+    else if (option === "--vault-id") { vaultId = value(args, index, option); index += 1; }
     else if (option === "--member") { member = memberOption(value(args, index, option)); index += 1; }
     else if (option === "--wss-endpoint") { endpoint = validateEndpoint(value(args, index, option)); index += 1; }
     else if (option === "--secrets-output") { output = value(args, index, option); index += 1; }
@@ -573,7 +632,7 @@ export async function runImportCommand(args: string[], options: RunImportCommand
   const encryptionPhrase = await handoffPhrase(options.promptEncryptionPhrase, !!options.unattended);
   const handoff = await options.renderHandoff({
     vaultId, server: resolvedEndpoint, username: record.username, password: record.password,
-    s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1", s3AccessKeyId: "", s3SecretKey: "", inlineLimit: 262144, encryptionPhrase,
+    ...await handoffStorage(options.credentialStore, vaultId, member, withoutStorage), inlineLimit: 262144, encryptionPhrase,
     ...(member === undefined ? {} : { member }),
   });
   const contents = importHandoffContents(handoff);
@@ -583,6 +642,7 @@ export async function runImportCommand(args: string[], options: RunImportCommand
 
 /** Executes operator vault-user actions without ever accepting the administrator secret as an argument. */
 export async function runVaultCommand(args: string[], options: RunVaultCommandOptions): Promise<VaultCommandResult> {
+  if (args[0] === "storage") return runStorageCommand(args, options);
   const action = vaultAction(args);
   validateVaultOptions(args, action);
   const requestedMode = vaultOption(args, "--mode") as InstallMode | undefined;
@@ -595,6 +655,7 @@ export async function runVaultCommand(args: string[], options: RunVaultCommandOp
   const output = vaultOption(args, "--secrets-output");
   const endpointOption = vaultOption(args, "--wss-endpoint");
   const keep = args.includes("--keep");
+  const withoutStorage = args.includes("--without-storage");
   const guided = !options.unattended && !options.json && options.prompts;
   if (options.json && (action === "add" || action === "rotate") && !output) throw failure("VAULT_SECRETS_OUTPUT_REQUIRED");
   if (!mode) throw failure("INSTALL_MODE_REQUIRED");
@@ -629,8 +690,10 @@ export async function runVaultCommand(args: string[], options: RunVaultCommandOp
     if (action === "inspect") return inspectVault(adapter, administrator, vaultId!);
     return listVaults(adapter, administrator);
   }
-  const adapter = options.createAdapter(plan);
   const target = vaultId!;
+  // Checked before any credential changes, so a refusal cannot leave a member whose login was never handed out.
+  const storage = action === "add" || action === "rotate" ? await handoffStorage(options.credentialStore, target, member, withoutStorage) : undefined;
+  const adapter = options.createAdapter(plan);
   if (action === "revoke") { await revokeVaultUser(adapter, administrator, target, member); await removeVault(options.credentialStore, target, member); return undefined; }
   const adminAdapter = action === "add" && options.createAdminAdapter?.(plan, administrator);
   if (action === "add") {
@@ -663,7 +726,7 @@ export async function runVaultCommand(args: string[], options: RunVaultCommandOp
     { username: result.credential.username, password: result.credential.password }, undefined, member);
   const rendered = await renderVaultHandoff({
     vaultId: target, server: handoffEndpoint!, username: result.credential.username, password: result.credential.password,
-    s3Endpoint: "", s3Bucket: "", s3Region: "us-east-1", s3AccessKeyId: "", s3SecretKey: "", inlineLimit: 262144,
+    ...storage!, inlineLimit: 262144,
     encryptionPhrase, ...(member === undefined ? {} : { member }),
   }, options.renderHandoff);
   if (keep) await writeVault(options.credentialStore, handoffEndpoint!, target, result.credential, member);

@@ -14,6 +14,8 @@ export class Plugin {
   registerEditorExtension(): void {}
   registerDomEvent(): void {}
   registerEvent(): void {}
+  registerView(): void {}
+  addCommand(): void {}
 }
 
 export class PluginSettingTab {
@@ -24,6 +26,10 @@ export class Modal {
   constructor(readonly app: unknown) {}
 }
 
+export class ItemView {
+  contentEl: unknown;
+  constructor(readonly leaf: unknown) {}
+}
 export class Notice {}
 export class Setting {}
 export class SecretComponent {}

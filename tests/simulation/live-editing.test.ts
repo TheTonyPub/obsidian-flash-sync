@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { decodeRecord } from "../../packages/protocol/src/index.js";
 import type { KvPort } from "../../packages/plugin/src/connection.js";
 import { LocalStore } from "../../packages/plugin/src/local-store.js";
+import { DEFAULT_COLLABORATION } from "../../packages/plugin/src/collaboration.js";
 import type { LiveHandle } from "../../packages/plugin/src/live/live-collaboration.js";
 import { SharedFolderSession } from "../../packages/plugin/src/shared-folder.js";
 import { indexedDBDouble, NatsKvDouble, VaultDouble } from "../doubles/index.js";
@@ -51,7 +52,7 @@ async function join(shared: ReturnType<typeof server>, name: string, files: Reco
     watch: (listener) => kv.watch(listener), livePort: () => port,
   };
   const session = new SharedFolderSession({
-    settings: { enabled: true, folder: "Team", vaultId: "team", server: "wss://sync.example.test", username: `fos-vault-team@${name}`,
+    settings: { ...DEFAULT_COLLABORATION, enabled: true, folder: "Team", vaultId: "team", server: "wss://sync.example.test", username: `fos-vault-team@${name}`,
       passwordSecretKey: "unused", displayName: name, color: "" },
     deviceId: `device-${name}`, vault, inlineLimit: 512 * 1024,
     connect: async (_config, status) => { status.connected = true; status.connectionState = "CONNECTED"; return view; },

@@ -128,6 +128,19 @@ A member name uses 1 to 32 lowercase letters, digits, `_` or `-`. The member's N
 
 Every vault and member user can also publish and subscribe on `fos.live.<vaultId>.>`, which carries ephemeral collaboration traffic such as cursors and is never stored. Installations created before this release gain those subjects the next time any vault user is added, rotated or revoked, because `fos` re-renders the whole managed authorization block.
 
+### Team S3 for a shared vault
+
+Collaboration in Obsidian needs one S3 that every member uses. Store it once per shared vault and `fos` puts it into every member invitation:
+
+```sh
+sudo fos vault storage set --vault-id team --s3-endpoint https://s3.example.com --s3-bucket team-files \
+  --s3-region eu-west-1 --s3-access-key-id KEY_ID --s3-secret-input /root/team-s3-secret
+sudo fos vault storage show --vault-id team
+sudo fos vault storage clear --vault-id team
+```
+
+The secret access key is read only from a root-owned, mode 0600 file or a hidden prompt, never from an argument. It is kept in `vaults/<vaultId>.s3.json` (mode 0600) and `show` never prints it. `fos` does not create the bucket or test the keys. `vault add|rotate --member` and `fos import --member` refuse to build an invitation until the S3 is stored, before changing any credential; pass `--without-storage` to build one anyway, and members then enter the S3 by hand. Personal (non-member) handoffs are unchanged. The invitation must stay under the 4096-character handoff limit.
+
 ## Day-to-day commands
 
 ```sh

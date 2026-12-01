@@ -1093,3 +1093,50 @@ body.is-mobile .modal.flash-sync-sheet {
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* Collaborators sidebar */
+.flash-sync-collaborators-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  margin-bottom: var(--size-4-2);
+}
+.flash-sync-collaborators-title {
+  font-weight: var(--font-semibold);
+}
+.flash-sync-collaborators-state {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.flash-sync-collaborators-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.flash-sync-collaborator {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-4-2);
+  padding: var(--size-2-3) 0;
+}
+.flash-sync-collaborator-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+}
+.flash-sync-collaborator-name {
+  color: var(--text-normal);
+}
+.flash-sync-collaborator.is-self .flash-sync-collaborator-name {
+  font-weight: var(--font-semibold);
+}
+.flash-sync-collaborator-note {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.flash-sync-collaborator-note.is-idle {
+  color: var(--text-faint);
+}

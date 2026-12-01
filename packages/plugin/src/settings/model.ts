@@ -29,11 +29,11 @@ export interface EasySyncSettings {
 export type SettingsSection = "sync" | "server" | "collaboration" | "advanced";
 
 export const SETTINGS_SECTIONS: ReadonlyArray<readonly [SettingsSection, string]> = [
-  ["sync", "Sync"], ["server", "Server"], ["collaboration", "Collaboration"], ["advanced", "Advanced"],
+  ["sync", "Overview"], ["server", "Sync"], ["collaboration", "Collaboration"], ["advanced", "Advanced"],
 ];
 
 /** A staged change to the shared folder; `password` is written to SecretStorage, never to settings. */
-export type CollaborationUpdate = Partial<Omit<CollaborationSettings, "passwordSecretKey">> & { password?: string };
+export type CollaborationUpdate = Partial<Omit<CollaborationSettings, "passwordSecretKey" | "s3SecretKeySecretKey">> & { password?: string; s3Secret?: string };
 export type SettingsApplyResult =
   | { kind: "applied" }
   | { kind: "not-configured" }
@@ -141,4 +141,8 @@ export interface SettingsHost {
   /** Status of the shared folder session, when one exists. */
   readonly sharedStatus?: SyncStatus;
   readonly sharedMember?: string;
+  /** People connected to the shared folder right now, including you. */
+  readonly sharedMemberCount?: number;
+  /** Opens the collaborators list in the right sidebar. */
+  showCollaborators?(): Promise<void>;
 }

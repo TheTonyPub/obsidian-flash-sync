@@ -3,6 +3,7 @@ import type { ConflictHistoryEntry, ConflictRecord } from "../local-store.js";
 import { overviewStatusPresentation, statusPresentation } from "../status-presentation.js";
 import { button, copyText, groupHeading, icon, statusPill, withDisabled, type SectionContext } from "./dom.js";
 import { connectionConfigured, type EasySyncSettings } from "./model.js";
+import { sharedFact } from "./collaboration-section.js";
 import { attachmentFact, attachmentFailed, authFailed, formatAge, queueFact, serverFact } from "./status-facts.js";
 
 const SERVER_GUIDE_URL = "https://github.com/TheTonyPub/obsidian-flash-sync/blob/master/docs/fos-usage.md";
@@ -75,13 +76,18 @@ export class SyncSection {
   private readonly expanded = new Set<string>();
   private readonly collapsed = new Set<string>();
   private previewMode?: StatusBarMode;
+  private collabEl?: HTMLElement;
 
   constructor(private readonly ctx: SectionContext) {}
 
   render(panel: HTMLElement): void {
-    this.conflictsEl = this.transferEl = this.previewEl = undefined;
+    this.conflictsEl = this.transferEl = this.previewEl = this.collabEl = undefined;
+    groupHeading(panel, "Sync", "refresh-cw");
     this.summaryEl = panel.createDiv({ cls: "flash-sync-summary" });
     this.renderSummary();
+    groupHeading(panel, "Collaboration", "users");
+    this.collabEl = panel.createDiv({ cls: "flash-sync-summary flash-sync-collab-summary" });
+    this.renderCollaboration();
     if (!connectionConfigured(this.ctx.host.config)) {
       this.renderSetup(panel);
       return;
@@ -95,6 +101,7 @@ export class SyncSection {
 
   refresh(): void {
     this.renderSummary();
+    this.renderCollaboration();
     this.renderTransfer();
     this.renderPreview();
   }
@@ -104,6 +111,40 @@ export class SyncSection {
     this.renderSummary();
     this.renderConflicts();
     this.renderTransfer();
+  }
+
+  /** Collaboration status next to Sync status; both have their own connection and queue. */
+  renderCollaboration(): void {
+    const card = this.collabEl;
+    if (!card) return;
+    const { host } = this.ctx;
+    const collaboration = host.config.collaboration;
+    const status = host.sharedStatus;
+    const fact = sharedFact(status, collaboration.enabled);
+    card.empty();
+    for (const tone of ["green", "yellow", "red", "gray"]) card.classList.toggle(`flash-sync-tone-${tone}`, tone === fact.tone);
+    const head = card.createDiv({ cls: "flash-sync-summary-head" });
+    icon(head.createDiv({ cls: "flash-sync-summary-icon" }), "users");
+    const text = head.createDiv({ cls: "flash-sync-summary-text" });
+    const label = text.createDiv({ cls: "flash-sync-summary-label", attr: { role: "status", "aria-live": "polite", "aria-label": `Collaboration status: ${fact.value}` } });
+    if (!collaboration.enabled) {
+      label.createDiv({ cls: "flash-sync-summary-title", text: "Collaboration is off" });
+      label.createDiv({ cls: "flash-sync-summary-sentence", text: "Work on one folder together with your team. Paste an invitation to get started." });
+      const actions = text.createDiv({ cls: "flash-sync-summary-actions" });
+      button(actions, "Paste invitation", { cta: true, onClick: () => this.ctx.openImport() });
+      button(actions, "Set up collaboration", { onClick: () => this.ctx.openSection("collaboration") });
+      return;
+    }
+    label.createDiv({ cls: "flash-sync-summary-title", text: fact.value });
+    const people = host.sharedMemberCount ?? 0;
+    label.createDiv({ cls: "flash-sync-summary-sentence",
+      text: `Folder ${collaboration.folder || "—"}${people > 1 ? ` · ${people} people connected` : ""}` });
+    const actions = text.createDiv({ cls: "flash-sync-summary-actions" });
+    button(actions, "Show collaborators", { icon: "users", onClick: () => { void host.showCollaborators?.(); } });
+    button(actions, "Collaboration settings", { onClick: () => this.ctx.openSection("collaboration") });
+    if (status && status.pending > 0) {
+      card.createDiv({ cls: "flash-sync-fact-detail", text: `${status.pending} ${status.pending === 1 ? "note" : "notes"} waiting to upload` });
+    }
   }
 
   private decisionCount(): number {

@@ -63,7 +63,7 @@ describe("Flash Sync plugin identity", () => {
     const open = vi.fn();
     const app = {
       vault: { adapter: { exists, read }, configDir: ".obsidian", on: vi.fn() },
-      workspace: { onLayoutReady: vi.fn(), getActiveViewOfType: vi.fn(), getLeavesOfType: vi.fn(() => []), on: vi.fn() },
+      workspace: { onLayoutReady: vi.fn(), getActiveViewOfType: vi.fn(), getActiveFile: vi.fn(() => null), getLeavesOfType: vi.fn(() => []), on: vi.fn() },
       secretStorage: { getSecret: vi.fn(), setSecret: vi.fn() },
     };
     vi.stubGlobal("document", { hidden: false });
