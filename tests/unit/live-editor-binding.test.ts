@@ -80,4 +80,25 @@ describe("live editor binding", () => {
     expect(view.text).toBe(typed);
     binding.unbind();
   });
+
+  it("leaves a table row alone when a rewrite only changes its spacing", () => {
+    const table = "| a | b |\n|---|---|\n| x | y |\n";
+    const state = EditorState.create({ doc: table });
+    const normalized = "| a | b |\n| --- | --- |\n| x | y |\n";
+    const stats = { replaced: 0, kept: 0, formattingDropped: 0 };
+    const changes = minimalChanges(state.update({ changes: { from: 0, to: table.length, insert: normalized } }), false, stats);
+    expect(changes?.empty).toBe(true);
+    expect(stats.formattingDropped).toBe(1);
+    // A real cell edit in the same rewrite survives; the spacing change next to it does not.
+    const typed = "| a | b |\n| --- | --- |\n| xz | y |\n";
+    const mixed = minimalChanges(state.update({ changes: { from: 0, to: table.length, insert: typed } }));
+    expect(state.update({ changes: mixed }).state.doc.toString()).toBe("| a | b |\n|---|---|\n| xz | y |\n");
+    // Edits with a user event, and edits Yjs dispatched itself, are never dropped.
+    expect(minimalChanges(state.update({ changes: { from: 0, to: table.length, insert: normalized }, userEvent: "input.paste" }))
+      ?.empty).toBeFalsy();
+    expect(minimalChanges(state.update({ changes: { from: 0, to: table.length, insert: normalized } }), true)).toBeUndefined();
+    // Plain text with spacing changes outside tables is a real edit.
+    const text = EditorState.create({ doc: "a  b\n" });
+    expect(minimalChanges(text.update({ changes: { from: 0, to: 5, insert: "a b\n" } }))?.empty).toBeFalsy();
+  });
 });

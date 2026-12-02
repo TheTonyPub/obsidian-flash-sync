@@ -3,7 +3,8 @@ import { yCollab } from "y-codemirror.next";
 import * as Y from "yjs";
 import type { LiveHandle } from "./live-collaboration.js";
 import { tableCursors } from "./table-cursors.js";
-import { applyTextChange, textEdits } from "./text-diff.js";
+import { applyTextChange, lineHunks, lines, textEdits, trimEdit, type TextEdit } from "./text-diff.js";
+import type { PluginLogger } from "../diagnostics.js";
 
 /** One compartment per editor state; empty until a shared note is bound. */
 export const liveCompartment = new Compartment();
@@ -13,34 +14,67 @@ export function liveEditorExtension(): Extension {
   return liveCompartment.of([]);
 }
 
+/** Counts of what `minimalChanges` did to one transaction, for the diagnostic log. */
+export interface RewriteStats {
+  /** Characters the editor replaced, and how many of them were kept as real edits. */
+  replaced: number;
+  kept: number;
+  /** Table lines whose only change was spacing or dash count. */
+  formattingDropped: number;
+}
+
+const normalizedRow = (line: string): string => line.replace(/\s+/g, "").replace(/-{2,}/g, "-");
+
+/** A table row rewritten with different spacing or a different number of dashes, and nothing else. */
+function formattingOnly(old: string, next: string): boolean {
+  return old.includes("|") && next.includes("|") && old !== next && normalizedRow(old) === normalizedRow(next);
+}
+
+/** Splits a replacement into real edits; line pairs that only reformat a table row are dropped when `dropFormatting`. */
+function replacementEdits(old: string, next: string, from: number, dropFormatting: boolean, stats: RewriteStats): TextEdit[] {
+  const edits: TextEdit[] = [];
+  for (const hunk of lineHunks(old, next)) {
+    const oldText = old.slice(hunk.from, hunk.to);
+    const oldLines = lines(oldText);
+    const newLines = lines(hunk.insert);
+    const pairs = oldLines.length === newLines.length && oldLines.length > 1
+      ? oldLines.map((line, index) => ({ old: line, next: newLines[index]!, offset: hunk.from + oldLines.slice(0, index).join("").length }))
+      : [{ old: oldText, next: hunk.insert, offset: hunk.from }];
+    for (const pair of pairs) {
+      if (dropFormatting && formattingOnly(pair.old, pair.next)) { stats.formattingDropped++; continue; }
+      const edit = trimEdit(pair.old, pair.next, pair.offset);
+      if (edit) edits.push({ ...edit, from: edit.from + from, to: edit.to + from });
+    }
+  }
+  return edits;
+}
+
 /**
  * Narrows each local change to the characters that really differ. Obsidian's table widget
- * rewrites whole rows with identical text; sent to Yjs as is, two members doing that at once
- * each insert a copy and the table grows. Unchanged text must never become a Yjs edit.
- * Pure inserts and deletes, which is all Yjs sends to the editor, are never narrowed.
+ * rewrites whole tables, often with different spacing or dash counts; sent to Yjs as is,
+ * two members doing that at once each insert a copy and the table grows. Unchanged text
+ * never becomes a Yjs edit, and a table row that only changes its spacing is left as it is.
+ * Pure inserts and deletes, and anything Yjs itself dispatched (`fromYjs`), are never altered.
  */
-export function minimalChanges(transaction: Transaction): ChangeSet | undefined {
-  if (!transaction.docChanged) return undefined;
+export function minimalChanges(transaction: Transaction, fromYjs = false, stats?: RewriteStats): ChangeSet | undefined {
+  if (!transaction.docChanged || fromYjs) return undefined;
   const before = transaction.startState.doc;
-  const edits: Array<{ from: number; to: number; insert: string }> = [];
-  let narrowed = false;
+  const dropFormatting = transaction.annotation(Transaction.userEvent) === undefined;
+  const edits: TextEdit[] = [];
+  const counts: RewriteStats = stats ?? { replaced: 0, kept: 0, formattingDropped: 0 };
+  let touched = false;
   transaction.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
     const old = before.sliceString(fromA, toA);
     const next = inserted.toString();
-    const limit = Math.min(old.length, next.length);
-    let start = 0;
-    while (start < limit && old.charCodeAt(start) === next.charCodeAt(start)) start++;
-    // Never split a surrogate pair.
-    if (start > 0 && start < limit + 1 && /[\ud800-\udbff]/.test(old[start - 1]!)) start--;
-    let end = 0;
-    while (end < limit - start && old.charCodeAt(old.length - 1 - end) === next.charCodeAt(next.length - 1 - end)) end++;
-    if (end > 0 && /[\udc00-\udfff]/.test(old[old.length - end]!)) end--;
-    if (start > 0 || end > 0) narrowed = true;
-    if (old.length - start - end > 0 || next.length - start - end > 0) {
-      edits.push({ from: fromA + start, to: toA - end, insert: next.slice(start, next.length - end) });
-    }
+    if (!old || !next) { edits.push({ from: fromA, to: toA, insert: next }); return; }
+    const kept = replacementEdits(old, next, fromA, dropFormatting, counts);
+    counts.replaced += old.length;
+    for (const edit of kept) counts.kept += edit.to - edit.from + edit.insert.length;
+    const same = kept.length === 1 && kept[0]!.from === fromA && kept[0]!.to === toA && kept[0]!.insert === next;
+    if (!same) touched = true;
+    edits.push(...kept);
   });
-  return narrowed ? ChangeSet.of(edits, before.length) : undefined;
+  return touched ? ChangeSet.of(edits, before.length) : undefined;
 }
 
 /** The part of a CodeMirror `EditorView` the binding uses, so it can be tested without a DOM. */
@@ -65,7 +99,7 @@ export class LiveEditorBinding {
    * Hands the editor over to the live text. Typing that happened before the doc opened is
    * kept when the doc still holds the text it started from; otherwise the merged text wins.
    */
-  static bind(view: BindableView, handle: LiveHandle, startText: string): LiveEditorBinding {
+  static bind(view: BindableView, handle: LiveHandle, startText: string, logger?: PluginLogger): LiveEditorBinding {
     const binding = new LiveEditorBinding(view, handle);
     const shared = handle.doc.text.toString();
     const local = view.state.doc.toString();
@@ -77,8 +111,13 @@ export class LiveEditorBinding {
       yCollab(handle.doc.text, handle.presence.awareness, { undoManager: binding.undoManager }),
       tableCursors(handle),
       EditorState.transactionFilter.of((transaction) => {
-        const changes = minimalChanges(transaction);
+        // Edits Yjs itself dispatches (remote updates, undo) happen inside a Yjs transaction and must stay untouched.
+        const fromYjs = (handle.doc.doc as unknown as { _transaction?: unknown })._transaction != null;
+        const stats: RewriteStats = { replaced: 0, kept: 0, formattingDropped: 0 };
+        const changes = minimalChanges(transaction, fromYjs, stats);
         if (!changes) return transaction;
+        logger?.debug("live.editor_rewrite", { fileId: handle.doc.fileId, replaced: stats.replaced, kept: stats.kept,
+          formattingDropped: stats.formattingDropped, userEvent: transaction.annotation(Transaction.userEvent) ?? "none" });
         const user = transaction.annotation(Transaction.userEvent);
         return [{ changes, selection: transaction.selection, effects: transaction.effects, scrollIntoView: transaction.scrollIntoView,
           annotations: user ? Transaction.userEvent.of(user) : undefined, sequential: false }];
@@ -86,6 +125,7 @@ export class LiveEditorBinding {
       EditorState.transactionExtender.of((transaction) =>
         transaction.docChanged && handle.doc.applyingRemote ? { annotations: Transaction.addToHistory.of(false) } : null),
     ]) });
+    logger?.debug("live.editor_bound", { fileId: handle.doc.fileId, length: shared.length, adopted: local !== shared && shared === startText });
     return binding;
   }
 

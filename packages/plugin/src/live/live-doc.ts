@@ -139,6 +139,7 @@ export class LiveDoc {
       const initial = cached || pending.length ? Y.encodeStateAsUpdate(this.doc) : seed(this.fileId, file.text, file.revision);
       // When another client initialized first, its text is already in the doc; our own seed would only duplicate it.
       const won = this.online ? await this.transport.initialize(initial) : true;
+      this.options.logger?.debug("live.initialize", { fileId: this.fileId, won, online: this.online, length: file.text.length });
       if (won) Y.applyUpdate(this.doc, initial, REMOTE_ORIGIN);
     }
     if (file.revision !== undefined && !file.live) await this.mergeExternal(file.text, file.revision, this.base?.text);
