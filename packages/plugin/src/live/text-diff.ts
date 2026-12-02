@@ -12,7 +12,7 @@ const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdf
 const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
 
 /** Trims the common prefix and suffix of one span, never splitting a surrogate pair. */
-function trimmed(before: string, after: string, offset: number): TextEdit | undefined {
+export function trimEdit(before: string, after: string, offset: number): TextEdit | undefined {
   if (before === after) return undefined;
   let start = 0;
   const limit = Math.min(before.length, after.length);
@@ -24,8 +24,21 @@ function trimmed(before: string, after: string, offset: number): TextEdit | unde
   return { from: offset + start, to: offset + before.length - end, insert: after.slice(start, after.length - end) };
 }
 
-function lines(value: string): string[] {
+export function lines(value: string): string[] {
   return value.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+}
+
+/** Whole-line hunks of a line diff, before any character-level trimming. */
+export function lineHunks(before: string, after: string): Array<{ from: number; to: number; insert: string }> {
+  const oldLines = lines(before);
+  const newLines = lines(after);
+  const starts: number[] = [];
+  let position = 0;
+  for (const line of oldLines) { starts.push(position); position += line.length; }
+  starts.push(position);
+  return diffPatch(oldLines, newLines).map((hunk) => ({
+    from: starts[hunk.buffer1.offset]!, to: starts[hunk.buffer1.offset + hunk.buffer1.length]!, insert: hunk.buffer2.chunk.join(""),
+  }));
 }
 
 /**
@@ -44,7 +57,7 @@ export function textEdits(before: string, after: string): TextEdit[] {
   for (const hunk of diffPatch(oldLines, newLines)) {
     const from = starts[hunk.buffer1.offset]!;
     const to = starts[hunk.buffer1.offset + hunk.buffer1.length]!;
-    const edit = trimmed(before.slice(from, to), hunk.buffer2.chunk.join(""), from);
+    const edit = trimEdit(before.slice(from, to), hunk.buffer2.chunk.join(""), from);
     if (edit) edits.push(edit);
   }
   return edits;

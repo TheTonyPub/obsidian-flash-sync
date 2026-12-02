@@ -95,7 +95,7 @@ export class LiveEditors {
       if (!handle) { missing = true; continue; }
       const stillShown = this.options.editors().some((editor) => editor.view === view && editor.path === path);
       if (!stillShown || this.bound.has(view) || source.liveGeneration !== generation) { await handle.release(); continue; }
-      const binding = LiveEditorBinding.bind(view, handle, startText);
+      const binding = LiveEditorBinding.bind(view, handle, startText, this.options.logger);
       const stopPresence = handle.presence.onChange(() => this.publishPresence());
       this.bound.set(view, { path, generation, binding, stopPresence });
     }
