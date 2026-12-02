@@ -51,6 +51,14 @@ export interface LiveFileHook {
   onRemoteText(record: RemoteFileRecord, revision: number, previous?: string): void;
 }
 
+/** A local edit waits behind an unresolved conflict of the same file; it resumes when the conflict is resolved. */
+export class ConflictReviewPending extends Error {
+  constructor() { super("Conflict requires refreshed review"); this.name = "ConflictReviewPending"; }
+}
+
+/** How long such an edit waits before the next check; resolving the conflict replays it at once. */
+export const CONFLICT_REVIEW_RETRY_MS = 5 * 60_000;
+
 export function retryDelay(failures: number): number {
   return Math.min(60_000, 1_000 * 2 ** Math.min(failures, 6));
 }
@@ -342,7 +350,7 @@ export class MarkdownSyncEngine {
     await this.options.store.updateConflict(operationId, { lifecycle: "pending-sync", recoveryBackup: backup });
     await this.options.store.appendConflictHistory({ operationId, event: "pending", outcome: "keep-local-copy" });
     await this.refreshConflicts();
-    void this.replayPending().catch((error: unknown) => this.backgroundError("resolution.publish_failed", error));
+    void this.replayPending(true).catch((error: unknown) => this.backgroundError("resolution.publish_failed", error));
   }
 
   async markResolved(operationId: string): Promise<void> {
@@ -379,7 +387,7 @@ export class MarkdownSyncEngine {
     await this.options.store.updateConflict(operationId, { lifecycle: "pending-sync" });
     await this.options.store.appendConflictHistory({ operationId, event: "pending", outcome: deleted ? "manual-delete" : "manual-edit" });
     await this.refreshConflicts();
-    void this.replayPending().catch((error: unknown) => this.backgroundError("resolution.publish_failed", error));
+    void this.replayPending(true).catch((error: unknown) => this.backgroundError("resolution.publish_failed", error));
   }
 
   private async requireConflict(operationId: string): Promise<ConflictRecord> {
@@ -920,10 +928,12 @@ export class MarkdownSyncEngine {
           status.markError(`outbox:${operation.fileId}`);
           continue;
         }
-        this.options.logger?.error("outbox.publish_failed", error, { operationType: operation.type, retryCount: operation.retryCount });
-        const nextAttemptAt = Date.now() + retryDelay(operation.retryCount);
-        await store.markRetry(operation.operationId, String(error), nextAttemptAt);
-        this.scheduleRetry(retryDelay(operation.retryCount));
+        const waiting = error instanceof ConflictReviewPending;
+        const delay = waiting ? CONFLICT_REVIEW_RETRY_MS : retryDelay(operation.retryCount);
+        if (waiting) this.options.logger?.debug("outbox.waiting_for_conflict_review", { operationType: operation.type, retryCount: operation.retryCount });
+        else this.options.logger?.error("outbox.publish_failed", error, { operationType: operation.type, retryCount: operation.retryCount });
+        await store.markRetry(operation.operationId, String(error), Date.now() + delay);
+        this.scheduleRetry(delay);
         const bytes = operation.bytes ?? (operation.content === undefined ? undefined : new TextEncoder().encode(operation.content));
         if (bytes && chooseStorage(operation.path, bytes, this.options.inlineLimit ?? DEFAULT_INLINE_LIMIT) === "blob") {
           status.markError(`outbox:${operation.fileId}`);
@@ -1153,7 +1163,7 @@ export class MarkdownSyncEngine {
       // another copy whose identity is merely a retry UUID.
       await store.appendConflictHistory({ operationId: prior.operationId, event: "retry", outcome: "preserved" });
       await this.refreshConflicts();
-      throw new Error("Conflict requires refreshed review");
+      throw new ConflictReviewPending();
     }
     const copyFileId = conflictCopyId(operation.fileId, operation.operationId);
     const copyPath = operation.path.endsWith(".md")
