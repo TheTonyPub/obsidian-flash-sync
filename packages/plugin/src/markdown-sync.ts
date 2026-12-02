@@ -6,7 +6,7 @@ import { type KvPort, type SyncStatus } from "./connection.js";
 import { type ConflictRecord, type FileIndexEntry, type LocalStore, type OutboxOperation } from "./local-store.js";
 import { conflictCopyId, conflictCopyPath, resolveMarkdown } from "./conflict-resolution.js";
 import { blobObjectKey, chooseStorage, DEFAULT_INLINE_LIMIT, downloadVerified, type BlobPort } from "./blob-storage.js";
-import { errorSummary, type PluginLogger } from "./diagnostics.js";
+import { errorSummary, type LogFields, type PluginLogger } from "./diagnostics.js";
 
 /** Local-only notes created by the conflict review UI. */
 export const CONFLICT_REVIEW_FOLDER = "Flash Sync Conflict Reviews";
@@ -628,7 +628,7 @@ export class MarkdownSyncEngine {
       for (const entry of remote) {
         let record: RemoteFileRecord;
         try { record = decodeRecord(entry.value); }
-        catch { this.reportRecoverableIssue("A remote file record could not be decoded during reconciliation."); continue; }
+        catch (error) { this.reportRecoverableIssue("A remote file record could not be decoded during reconciliation.", error, { key: entry.key, revision: entry.revision, bytes: entry.value.byteLength }); continue; }
         if (isConflictReviewPath(record.path) || !this.inScope(record.path)) continue;
         if (!record.deleted) remotePaths.add(record.path);
         if (record.deleted) { if (await applyRevision(entry)) remoteApplied++; continue; }
@@ -682,7 +682,7 @@ export class MarkdownSyncEngine {
         for (const entry of fallback) {
           let record: RemoteFileRecord;
           try { record = decodeRecord(entry.value); }
-          catch { this.reportRecoverableIssue("A remote file record could not be decoded during reconciliation."); continue; }
+          catch (error) { this.reportRecoverableIssue("A remote file record could not be decoded during reconciliation.", error, { key: entry.key, revision: entry.revision, bytes: entry.value.byteLength }); continue; }
           if (!this.inScope(record.path)) continue;
           if (!record.deleted) remotePaths.add(record.path);
           if (await applyRevision(entry)) remoteApplied++;
@@ -1452,9 +1452,9 @@ export class MarkdownSyncEngine {
     this.options.logger?.error(event, error);
   }
 
-  private reportRecoverableIssue(message: string): void {
+  private reportRecoverableIssue(message: string, cause?: unknown, fields?: LogFields): void {
     this.options.status.lastError = message;
-    this.options.logger?.error("sync.recoverable_issue", new Error(message));
+    this.options.logger?.error("sync.recoverable_issue", new Error(message, cause === undefined ? undefined : { cause }), fields);
     this.refreshConflictCount();
   }
 
@@ -1492,7 +1492,7 @@ export class MarkdownSyncEngine {
   private async applyRemote(value: Uint8Array, revision: number): Promise<boolean> {
     let record: RemoteFileRecord;
     try { record = decodeRecord(value); }
-    catch { this.reportRecoverableIssue("A remote file record could not be decoded."); return true; }
+    catch (error) { this.reportRecoverableIssue("A remote file record could not be decoded.", error, { revision, bytes: value.byteLength }); return true; }
     if (isConflictReviewPath(record.path) || !this.inScope(record.path)) return true;
     const { store, vault } = this.options;
     const current = await store.getFile(record.fileId);

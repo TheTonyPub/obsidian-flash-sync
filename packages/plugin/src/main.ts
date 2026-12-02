@@ -8,7 +8,7 @@ import { LocalStore } from "./local-store.js";
 import { MarkdownSyncEngine, type MarkdownVault } from "./markdown-sync.js";
 import { CONFLICT_REVIEW_FOLDER, formatConflictReviewNote } from "./conflict-review-note.js";
 import { connectS3Blob, DEFAULT_INLINE_LIMIT, type BlobPort } from "./blob-storage.js";
-import { buildStatusReport, createLogger, errorSummary } from "./diagnostics.js";
+import { buildLogReport, buildStatusReport, createLogger, errorSummary } from "./diagnostics.js";
 import { encryptTransfer, type TransferConfig } from "./config-transfer.js";
 import { PLUGIN_ID, registerImportUriHandlers } from "./plugin-identity.js";
 import type { SettingsField, SettingsValidationErrors } from "./settings-validation.js";
@@ -643,6 +643,10 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
       platform: Platform.isMobile ? "mobile" : "desktop",
       redact: (message) => this.redactDiagnostic(message),
     });
+  }
+
+  logReport(): string {
+    return buildLogReport(this.logger.recentEntries());
   }
 
   private reconcileAfter(trigger: string): Promise<void> {

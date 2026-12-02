@@ -64,6 +64,12 @@ export class AdvancedSection {
       await copyText(host.statusReport());
       new Notice("Status report copied");
     } });
+    const log = new Setting(diagnostics).setName("Recent log")
+      .setDesc("The latest plugin log entries, including sync issues, to paste into a bug report. Passwords, keys and import links are removed; note paths may appear. Debug logging adds more detail.");
+    button(log.controlEl, "Copy log", { icon: "copy", label: "Copy recent log", onClick: async () => {
+      await copyText(host.logReport());
+      new Notice("Log copied");
+    } });
   }
 
   private renderScope(panel: HTMLElement): void {

@@ -86,7 +86,9 @@ export class LiveCollaboration {
               revision = remote.revision;
               if (!live) text = record.content;
             }
-          } catch { /* An undecodable record leaves the editor text as the starting point. */ }
+          } catch (error) {
+            this.options.logger?.error("live.open_record_undecodable", error, { fileId: entry.fileId, revision: remote.revision });
+          }
         }
         await created.doc.open({ text, revision, live });
         created.presence.start();
@@ -149,8 +151,8 @@ export class LiveCollaboration {
         origin, basedOnRevision: head.revision };
       try {
         return await this.options.kv.update(`f.${fileId}`, encodeRecord(next), head.revision);
-      } catch {
-        this.options.logger?.debug("live.materialize_retry", { attempt });
+      } catch (error) {
+        this.options.logger?.debug("live.materialize_retry", { attempt, reason: String(error) });
       }
     }
     return undefined;
