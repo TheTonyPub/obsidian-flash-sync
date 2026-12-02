@@ -158,8 +158,9 @@ export class LiveDoc {
       else await this.transport.catchUp();
       if (this.transport.empty) await this.transport.initialize(Y.encodeStateAsUpdate(this.doc));
       this.online = true;
-    } catch {
+    } catch (error) {
       this.online = false;
+      this.options.logger?.debug("live.resume_failed", { fileId: this.fileId, reason: String(error) });
       return;
     }
     await this.persistChain;
@@ -198,7 +199,9 @@ export class LiveDoc {
       try {
         if (await this.transport.claim(`r${revision}`, update)) return;
         if (await this.options.port.get(`y.${this.fileId}.u.r${revision}`)) return;
-      } catch { /* Offline: keep the merge locally and publish it with the outbox. */ }
+      } catch (error) {
+        this.options.logger?.debug("live.remote_merge_deferred", { fileId: this.fileId, revision, reason: String(error) });
+      }
     }
     Y.applyUpdate(this.doc, update, "external");
   }

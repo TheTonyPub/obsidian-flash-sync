@@ -126,6 +126,7 @@ export interface SettingsHost {
   syncNow(): Promise<void>;
   /** Redacted plain-text status for bug reports. */
   statusReport(): string;
+  logReport(): string;
   exportConfig(phrase: string): Promise<string>;
   importConfig(transfer: TransferConfig): Promise<SettingsApplyResult>;
   getConflicts(): Promise<ConflictRecord[]>;

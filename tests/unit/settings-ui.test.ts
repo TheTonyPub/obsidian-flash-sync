@@ -1142,6 +1142,20 @@ describe("Advanced section", () => {
     await vi.waitFor(() => expect(ui.notices.at(-1)).toBe("Status report copied"));
   });
 
+  it("copies the recent log without the stored password", async () => {
+    const clipboard = stubClipboard();
+    const { plugin, tab } = await createConfiguredPlugin();
+    (plugin as unknown as { logger: { error(e: string, c: unknown, f?: object): void } }).logger.error("sync.recoverable_issue", new Error("Rejected stored-nats-password"), { path: "a.md" });
+
+    findButton(findSetting(openAdvanced(tab), "Recent log"), "Copy log").click();
+    await vi.waitFor(() => expect(clipboard.writeText).toHaveBeenCalled());
+    const log = clipboard.writeText.mock.calls[0]![0] as string;
+    expect(log).toContain("flash-sync recent log");
+    expect(log).toContain("sync.recoverable_issue");
+    expect(log).not.toContain("stored-nats-password");
+    await vi.waitFor(() => expect(ui.notices.at(-1)).toBe("Log copied"));
+  });
+
   it("edits the sync scope with a live preview and applies it without reconnecting", async () => {
     stubClipboard();
     const { plugin, tab } = await createConfiguredPlugin();

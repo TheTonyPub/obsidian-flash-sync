@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildStatusReport, createLogger, errorSummary } from "../../packages/plugin/src/diagnostics.js";
+import { buildLogReport, buildStatusReport, createLogger, errorSummary, LOG_BUFFER_CAPACITY } from "../../packages/plugin/src/diagnostics.js";
 import { SyncStatus, type KvPort } from "../../packages/plugin/src/connection.js";
 import { MarkdownSyncEngine } from "../../packages/plugin/src/markdown-sync.js";
 import { LocalStore } from "../../packages/plugin/src/local-store.js";
@@ -28,6 +28,27 @@ describe("plugin diagnostics", () => {
     debug = true;
     logger.debug("nats.connected", { bucket: "OBS_A_FILES" });
     expect(sink.debug).toHaveBeenCalledWith(expect.stringMatching(/^\[flash-sync\] \d{4}-\d{2}-\d{2}T.*Z nats\.connected$/), { bucket: "OBS_A_FILES" });
+  });
+
+  it("keeps recent entries for copying, scrubbed of secrets and links, and bounded", () => {
+    const sink = { debug: vi.fn(), error: vi.fn() };
+    let debug = false;
+    const logger = createLogger(() => debug, sink, (message) => message.replaceAll("private-token", "[redacted]"));
+    logger.debug("hidden.event");
+    logger.error("sync.recoverable_issue", new Error("Bad private-token at obsidian://flash-sync?x=1\nsecond line"), { path: "a.md", retry: 2 });
+    const [entry, ...rest] = logger.recentEntries();
+    expect(rest).toEqual([]);
+    expect(entry).toMatch(/sync\.recoverable_issue: Bad \[redacted\] at \[link redacted\]/);
+    expect(entry).toContain('{"path":"a.md","retry":2}');
+    expect(entry).not.toContain("private-token");
+    expect(entry).not.toContain("hidden.event");
+    debug = true;
+    logger.debug("shown.event");
+    for (let i = 0; i < LOG_BUFFER_CAPACITY + 10; i += 1) logger.error(`e${i}`, new Error("x"));
+    const entries = logger.recentEntries();
+    expect(entries).toHaveLength(LOG_BUFFER_CAPACITY);
+    expect(entries.at(-1)).toContain(`e${LOG_BUFFER_CAPACITY + 9}`);
+    expect(buildLogReport(["one", "two"])).toBe("flash-sync recent log\nEntries: 2\none\ntwo");
   });
 
   it("redacts active secret values from technical logs", () => {

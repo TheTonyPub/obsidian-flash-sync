@@ -7,6 +7,30 @@ export interface PluginLogger {
   error(event: string, cause: unknown, fields?: LogFields): void;
 }
 
+/** Logger that also keeps its latest entries in memory so they can be copied from settings. */
+export interface RecordingLogger extends PluginLogger {
+  /** Recent entries, oldest first, with secrets, links and transfer codes removed. */
+  recentEntries(): string[];
+}
+
+export const LOG_BUFFER_CAPACITY = 300;
+const MAX_ENTRY_LENGTH = 2000;
+
+/** Removes import links and transfer codes on top of the caller's secret redaction. */
+function scrubEntry(text: string, redactSecrets: (message: string) => string): string {
+  return redactSecrets(text)
+    .replace(/\bobsidian:\/\/\S+/gi, "[link redacted]")
+    .replace(/\b[12]\.[A-Za-z0-9_-]{24,}/g, "[transfer code redacted]")
+    .replace(/[\r\n\t]+/g, " ")
+    .slice(0, MAX_ENTRY_LENGTH);
+}
+
+function formatFields(fields?: LogFields): string {
+  if (!fields) return "";
+  const text = JSON.stringify(fields);
+  return text === "{}" ? "" : ` ${text}`;
+}
+
 function timestamp(): string {
   return new Date().toISOString();
 }
@@ -37,15 +61,37 @@ export function errorSummary(error: unknown): string {
 }
 
 export function createLogger(debugEnabled: () => boolean, sink: Pick<Console, "debug" | "error"> = console,
-  redact: (message: string) => string = (message) => message): PluginLogger {
+  redact: (message: string) => string = (message) => message): RecordingLogger {
+  const buffer: string[] = [];
+  const record = (line: string, fields?: LogFields): void => {
+    buffer.push(`${line}${formatFields(fields)}`);
+    if (buffer.length > LOG_BUFFER_CAPACITY) buffer.splice(0, buffer.length - LOG_BUFFER_CAPACITY);
+  };
   return {
     debug(event, fields) {
-      if (debugEnabled()) sink.debug(`[flash-sync] ${timestamp()} ${event}`, fields ?? {});
+      if (!debugEnabled()) return;
+      const line = `[flash-sync] ${timestamp()} ${event}`;
+      record(line, fields);
+      sink.debug(line, fields ?? {});
     },
     error(event, cause, fields) {
-      sink.error(`[flash-sync] ${timestamp()} ${event}: ${redact(errorSummary(cause))}`, fields ?? {});
+      const line = `[flash-sync] ${timestamp()} ${event}: ${redact(errorSummary(cause))}`;
+      record(line, fields);
+      sink.error(line, fields ?? {});
+    },
+    recentEntries() {
+      return buffer.map((entry) => scrubEntry(entry, redact));
     },
   };
+}
+
+/** Plain text of the latest log entries for a bug report. */
+export function buildLogReport(entries: string[]): string {
+  return [
+    "flash-sync recent log",
+    `Entries: ${entries.length}`,
+    ...entries,
+  ].join("\n");
 }
 
 export interface StatusReportConfig {
