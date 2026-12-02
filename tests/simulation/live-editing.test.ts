@@ -23,6 +23,7 @@ async function until(check: () => boolean | Promise<boolean>, timeout = 8_000): 
 interface Client {
   name: string;
   offlineCopies: Array<{ path: string; local: string }>;
+  logs: string[];
   vault: VaultDouble;
   port: LivePortDouble;
   session: SharedFolderSession;
@@ -45,6 +46,7 @@ async function join(shared: ReturnType<typeof server>, name: string, files: Reco
   for (const [path, content] of Object.entries(files)) vault.write(path, enc(content));
   const port = new LivePortDouble(shared.kv, shared.bus);
   const offlineCopies: Client["offlineCopies"] = [];
+  const logs: string[] = [];
   const kv = shared.kv;
   const view: KvPort = {
     get: (key) => kv.get(key), list: () => kv.list(), put: (key, value) => kv.put(key, value),
@@ -55,6 +57,7 @@ async function join(shared: ReturnType<typeof server>, name: string, files: Reco
     settings: { ...DEFAULT_COLLABORATION, enabled: true, folder: "Team", vaultId: "team", server: "wss://sync.example.test", username: `fos-vault-team@${name}`,
       passwordSecretKey: "unused", displayName: name, color: "" },
     deviceId: `device-${name}`, vault, inlineLimit: 512 * 1024,
+    logger: { debug: (event, fields) => { logs.push(`${event} ${JSON.stringify(fields ?? {})}`); }, error: () => {} },
     connect: async (_config, status) => { status.connected = true; status.connectionState = "CONNECTED"; return view; },
     openStore: (store) => LocalStore.open(`${store}-${crypto.randomUUID()}`, indexedDBDouble.indexedDB),
     live: { batchMs: 10, idleMs: 150 },
@@ -62,7 +65,7 @@ async function join(shared: ReturnType<typeof server>, name: string, files: Reco
   });
   sessions.push(session);
   await session.start();
-  const client: Client = { name, vault, port, session, offlineCopies, text: () => client.handle?.doc.text.toString() ?? "" };
+  const client: Client = { name, vault, port, session, offlineCopies, logs, text: () => client.handle?.doc.text.toString() ?? "" };
   return client;
 }
 
@@ -161,6 +164,24 @@ describe("live editing simulation", () => {
     anna.handle!.doc.text.insert(anna.handle!.doc.text.length, "d\n");
     await until(() => anna.text() === "A\nb\nc\nd\n");
     await until(() => dec(vera.vault.read("Team/note.md")) === "A\nb\nc\nd\n");
+  });
+
+  it("merges a disk edit into the live doc instead of publishing a whole-file edit", { timeout: 20_000 }, async () => {
+    const shared = server();
+    const anna = await join(shared, "anna", { "Team/note.md": "| a | b |\n| - | - |\n| x | y |\n" });
+    await until(() => remoteText(shared.kv) === "| a | b |\n| - | - |\n| x | y |\n");
+    const vera = await join(shared, "vera");
+    await until(() => dec(vera.vault.read("Team/note.md")) === "| a | b |\n| - | - |\n| x | y |\n");
+    await openLive(anna);
+    anna.handle!.doc.text.insert(anna.handle!.doc.text.length, "| z | w |\n");
+    await until(() => dec(vera.vault.read("Team/note.md")) === "| a | b |\n| - | - |\n| x | y |\n| z | w |\n");
+    vera.vault.write("Team/note.md", enc("| a | b |\n| - | - |\n| x2 | y |\n| z | w |\n"));
+    anna.handle!.doc.text.insert(0, "# T\n");
+    await until(() => anna.text() === "# T\n| a | b |\n| - | - |\n| x2 | y |\n| z | w |\n");
+    await until(() => dec(vera.vault.read("Team/note.md")) === anna.text());
+    expect(vera.logs.some((line) => line.startsWith("live.adopt") && line.includes("merged"))).toBe(true);
+    expect(vera.logs.some((line) => line.startsWith("outbox.publish "))).toBe(false);
+    expect(vera.session.status.conflicts).toBe(0);
   });
 
   it("keeps live editing through a rename and stops at a delete", { timeout: 20_000 }, async () => {

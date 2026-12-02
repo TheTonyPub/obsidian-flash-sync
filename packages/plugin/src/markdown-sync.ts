@@ -49,7 +49,17 @@ export interface MarkdownSyncOptions {
 export interface LiveFileHook {
   owns(path: string): boolean;
   onRemoteText(record: RemoteFileRecord, revision: number, previous?: string): void;
+  /** Merges a disk change of a live-capable note into its Yjs doc; false means publish it as a file edit. */
+  adopt?(path: string, text: string, previous: string | undefined): Promise<boolean>;
 }
+
+/** A local edit waits behind an unresolved conflict of the same file; it resumes when the conflict is resolved. */
+export class ConflictReviewPending extends Error {
+  constructor() { super("Conflict requires refreshed review"); this.name = "ConflictReviewPending"; }
+}
+
+/** How long such an edit waits before the next check; resolving the conflict replays it at once. */
+export const CONFLICT_REVIEW_RETRY_MS = 5 * 60_000;
 
 export function retryDelay(failures: number): number {
   return Math.min(60_000, 1_000 * 2 ** Math.min(failures, 6));
@@ -342,7 +352,7 @@ export class MarkdownSyncEngine {
     await this.options.store.updateConflict(operationId, { lifecycle: "pending-sync", recoveryBackup: backup });
     await this.options.store.appendConflictHistory({ operationId, event: "pending", outcome: "keep-local-copy" });
     await this.refreshConflicts();
-    void this.replayPending().catch((error: unknown) => this.backgroundError("resolution.publish_failed", error));
+    void this.replayPending(true).catch((error: unknown) => this.backgroundError("resolution.publish_failed", error));
   }
 
   async markResolved(operationId: string): Promise<void> {
@@ -379,7 +389,7 @@ export class MarkdownSyncEngine {
     await this.options.store.updateConflict(operationId, { lifecycle: "pending-sync" });
     await this.options.store.appendConflictHistory({ operationId, event: "pending", outcome: deleted ? "manual-delete" : "manual-edit" });
     await this.refreshConflicts();
-    void this.replayPending().catch((error: unknown) => this.backgroundError("resolution.publish_failed", error));
+    void this.replayPending(true).catch((error: unknown) => this.backgroundError("resolution.publish_failed", error));
   }
 
   private async requireConflict(operationId: string): Promise<ConflictRecord> {
@@ -450,6 +460,16 @@ export class MarkdownSyncEngine {
     const hash = sha256Hex(bytes);
     const previous = await this.options.store.getFileByPath(path);
     if (previous?.localHash === hash && previous.state === "synced") return;
+    if (previous && content !== undefined && path.endsWith(".md") && this.options.live?.adopt &&
+      !(await this.options.store.pending()).some((item) => item.fileId === previous.fileId)) {
+      const adopted = await this.options.live.adopt(path, content, previous.baseContent).catch(() => false);
+      if (adopted) {
+        await this.options.store.putFile({ ...previous, localHash: hash, state: "synced" });
+        await this.refreshPendingCount();
+        this.options.status.refresh();
+        return;
+      }
+    }
     const fileId = previous?.fileId ?? createFileId();
     const operation: OutboxOperation = {
       operationId: crypto.randomUUID(), fileId, type: previous ? "modify" : "create", path,
@@ -920,10 +940,12 @@ export class MarkdownSyncEngine {
           status.markError(`outbox:${operation.fileId}`);
           continue;
         }
-        this.options.logger?.error("outbox.publish_failed", error, { operationType: operation.type, retryCount: operation.retryCount });
-        const nextAttemptAt = Date.now() + retryDelay(operation.retryCount);
-        await store.markRetry(operation.operationId, String(error), nextAttemptAt);
-        this.scheduleRetry(retryDelay(operation.retryCount));
+        const waiting = error instanceof ConflictReviewPending;
+        const delay = waiting ? CONFLICT_REVIEW_RETRY_MS : retryDelay(operation.retryCount);
+        if (waiting) this.options.logger?.debug("outbox.waiting_for_conflict_review", { operationType: operation.type, retryCount: operation.retryCount });
+        else this.options.logger?.error("outbox.publish_failed", error, { operationType: operation.type, retryCount: operation.retryCount });
+        await store.markRetry(operation.operationId, String(error), Date.now() + delay);
+        this.scheduleRetry(delay);
         const bytes = operation.bytes ?? (operation.content === undefined ? undefined : new TextEncoder().encode(operation.content));
         if (bytes && chooseStorage(operation.path, bytes, this.options.inlineLimit ?? DEFAULT_INLINE_LIMIT) === "blob") {
           status.markError(`outbox:${operation.fileId}`);
@@ -1153,7 +1175,7 @@ export class MarkdownSyncEngine {
       // another copy whose identity is merely a retry UUID.
       await store.appendConflictHistory({ operationId: prior.operationId, event: "retry", outcome: "preserved" });
       await this.refreshConflicts();
-      throw new Error("Conflict requires refreshed review");
+      throw new ConflictReviewPending();
     }
     const copyFileId = conflictCopyId(operation.fileId, operation.operationId);
     const copyPath = operation.path.endsWith(".md")

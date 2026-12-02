@@ -127,6 +127,32 @@ describe("durable conflict lifecycle contracts", () => {
     await close(local); await close(remoteReplica);
   });
 
+  it("parks a further edit behind an unresolved conflict instead of retrying every minute", async () => {
+    const kv = new NatsKvDouble();
+    const local = await replica("park-local", kv, "same\n");
+    const other = await replica("park-remote", kv);
+    local.engine.stop();
+    local.vault.write("note.md", bytes("LOCAL\n"));
+    const savedGet = kv.get.bind(kv);
+    kv.get = () => { throw new Error("offline"); };
+    await local.engine.capture("note.md", "LOCAL\n");
+    kv.get = savedGet;
+    await other.engine.capture("note.md", "REMOTE\n");
+    await local.engine.start();
+    expect(await local.store.unresolvedConflicts()).toHaveLength(1);
+    local.engine.stop();
+    kv.get = () => { throw new Error("offline"); };
+    await local.engine.capture("note.md", "LOCAL AGAIN\n");
+    kv.get = savedGet;
+    await other.engine.capture("note.md", "REMOTE AGAIN\n");
+    await local.engine.start();
+    await local.engine.settle();
+    const [operation] = await local.store.pending();
+    expect(operation?.lastError).toContain("Conflict requires refreshed review");
+    expect(operation!.nextAttemptAt! - Date.now()).toBeGreaterThan(4 * 60_000);
+    await close(local); await close(other);
+  });
+
   it("records a distinct path collision and bootstrap preserved copies before unresolved status", async () => {
     const kv = new NatsKvDouble();
     const state = await replica("device", kv, "LOCAL\n");
