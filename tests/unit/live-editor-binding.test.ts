@@ -2,7 +2,7 @@ import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { LivePresence } from "../../packages/plugin/src/live/awareness.js";
-import { LiveEditorBinding, liveCompartment, liveEditorExtension, type BindableView } from "../../packages/plugin/src/live/editor-binding.js";
+import { LiveEditorBinding, liveCompartment, liveEditorExtension, minimalChanges, type BindableView } from "../../packages/plugin/src/live/editor-binding.js";
 import type { LiveHandle } from "../../packages/plugin/src/live/live-collaboration.js";
 import type { LiveDoc } from "../../packages/plugin/src/live/live-doc.js";
 import { NatsKvDouble } from "../doubles/index.js";
@@ -55,5 +55,29 @@ describe("live editor binding", () => {
     expect(view.bound).toBe(true);
     second.unbind();
     second.unbind();
+  });
+
+  it("narrows a widget's whole-row rewrite to the characters that really changed", () => {
+    const row = "| a | b |\n| - | - |\n| x | y |\n";
+    const typed = row.replace("x", "xz");
+    const state = EditorState.create({ doc: row });
+    const rewrite = state.update({ changes: { from: 0, to: row.length, insert: typed } });
+    const narrowed = minimalChanges(rewrite);
+    const edits: Array<[number, number, string]> = [];
+    narrowed?.iterChanges((from, to, _a, _b, text) => edits.push([from, to, text.toString()]));
+    expect(edits).toEqual([[row.indexOf("x") + 1, row.indexOf("x") + 1, "z"]]);
+    expect(state.update({ changes: narrowed }).state.doc.toString()).toBe(typed);
+    // A rewrite with identical text is no edit at all.
+    const same = minimalChanges(state.update({ changes: { from: 0, to: row.length, insert: row } }));
+    expect(same?.empty).toBe(true);
+    // Plain typing and deletion are left alone.
+    expect(minimalChanges(state.update({ changes: { from: 1, insert: "q" } }))).toBeUndefined();
+    expect(minimalChanges(state.update({ changes: { from: 0, to: 2 } }))).toBeUndefined();
+    // The binding installs the filter, so the editor ends up with the same text.
+    const view = new HeadlessView(row);
+    const binding = LiveEditorBinding.bind(view, handle(row), row);
+    view.dispatch({ changes: { from: 0, to: row.length, insert: typed } });
+    expect(view.text).toBe(typed);
+    binding.unbind();
   });
 });
