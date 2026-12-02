@@ -117,6 +117,37 @@ export class LiveCollaboration {
     };
   }
 
+  /**
+   * A Markdown note changed on disk while no editor holds it. When the note is live-capable
+   * (synced, and open live or last written from Yjs) the change is merged into its doc as
+   * typing; false means the caller must publish it as an ordinary file edit.
+   */
+  async adopt(path: string, text: string, previous: string | undefined): Promise<boolean> {
+    if (this.closed || previous === undefined) return false;
+    const entry = await this.options.store.getFileByPath(path);
+    if (!entry || entry.deleted || entry.kind === "blob" || entry.state !== "synced") return false;
+    if (!this.sessions.has(entry.fileId)) {
+      let head: Awaited<ReturnType<typeof this.options.kv.get>> | undefined;
+      try { head = await this.options.kv.get(`f.${entry.fileId}`); } catch { head = undefined; }
+      let live = false;
+      try { live = Boolean(head && decodeRecord(head.value).origin.live === true); } catch { /* Not a live record. */ }
+      if (!live) { this.options.logger?.debug("live.adopt", { fileId: entry.fileId, result: "not-live" }); return false; }
+    }
+    let handle: LiveHandle | undefined;
+    try {
+      handle = await this.open(path, previous);
+      if (!handle) { this.options.logger?.debug("live.adopt", { fileId: entry.fileId, result: "not-opened" }); return false; }
+      const merged = await handle.doc.mergeLocalText(text, previous);
+      this.options.logger?.debug("live.adopt", { fileId: entry.fileId, result: merged ? "merged" : "base-mismatch", length: text.length });
+      return merged;
+    } catch (error) {
+      this.options.logger?.error("live.adopt_failed", error, { fileId: entry.fileId });
+      return false;
+    } finally {
+      await handle?.release();
+    }
+  }
+
   /** Called by the file engine for a text record of a path this class owns. */
   onRemoteText(record: RemoteFileRecord, revision: number, previous?: string): void {
     const session = this.sessions.get(record.fileId);

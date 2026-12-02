@@ -49,6 +49,29 @@ describe("live doc", () => {
     expect(anna.text().split("в табличке").length - 1).toBe(1);
   });
 
+  it("merges a disk edit as typing and keeps another member's concurrent change", async () => {
+    const kv = new NatsKvDouble();
+    const anna = await client(kv);
+    const boris = await client(kv);
+    const base = "line one\nline two\n";
+    await anna.doc.open({ text: base, revision: 1 });
+    await boris.doc.open({ text: base, revision: 1 });
+    boris.type("line one\nline two typed\n");
+    expect(await anna.doc.mergeLocalText("line one from disk\nline two\n", base)).toBe(true);
+    await settle(100);
+    expect(anna.text()).toBe("line one from disk\nline two typed\n");
+    expect(boris.text()).toBe(anna.text());
+    expect(await anna.doc.mergeLocalText(anna.text(), anna.text())).toBe(true);
+  });
+
+  it("refuses a disk edit whose base is not the doc's base", async () => {
+    const kv = new NatsKvDouble();
+    const anna = await client(kv);
+    await anna.doc.open({ text: "one\n", revision: 1 });
+    expect(await anna.doc.mergeLocalText("two\n", "something else\n")).toBe(false);
+    expect(anna.text()).toBe("one\n");
+  });
+
   it("merges simultaneous typing in one line", async () => {
     const kv = new NatsKvDouble();
     const anna = await client(kv);

@@ -3,7 +3,8 @@ import type { PluginLogger } from "../diagnostics.js";
 import type { LiveDocRecord, LiveOutboxEntry } from "../local-store.js";
 import { LiveTransport, type LivePort } from "./live-transport.js";
 import { offlineConflict, type OfflineVersions } from "./offline-conflict.js";
-import { applyTextChange } from "./text-diff.js";
+import { diff3Merge } from "node-diff3";
+import { applyTextChange, lines } from "./text-diff.js";
 
 /** Transaction origin for updates that came from KV, the cache or a claimed merge; never re-published. */
 export const REMOTE_ORIGIN = Symbol("flash-sync-live-remote");
@@ -206,6 +207,38 @@ export class LiveDoc {
       }
     }
     Y.applyUpdate(this.doc, update, "external");
+  }
+
+  /**
+   * The note changed on disk while no editor held it (autosave of a live session, an outside tool).
+   * The diff from the file engine's last known text is applied in a fork of the doc's base, so
+   * concurrent typing is kept, and goes out like any local typing. When the doc's base is not that
+   * text, the texts are merged by lines. False when that merge conflicts; the caller then
+   * falls back to a file edit.
+   */
+  async mergeLocalText(next: string, previous?: string): Promise<boolean> {
+    if (this.closed) return false;
+    if (next === this.text.toString()) return true;
+    if (previous === undefined) return false;
+    if (!this.base || this.base.text !== previous) {
+      // The doc moved on since the file engine last saw the note: merge the three texts by lines.
+      const merged = diff3Merge(lines(next), lines(previous), lines(this.text.toString()), { excludeFalseConflicts: true });
+      if (merged.some((region) => region.conflict)) return false;
+      applyTextChange(this.text, merged.flatMap((region) => region.ok ?? []).join(""));
+      await this.persistChain;
+      await this.flush();
+      return true;
+    }
+    const fork = new Y.Doc();
+    Y.applyUpdate(fork, this.base.state);
+    const before = Y.encodeStateVector(fork);
+    applyTextChange(fork.getText("md"), next);
+    const update = Y.encodeStateAsUpdate(fork, before);
+    fork.destroy();
+    Y.applyUpdate(this.doc, update, "disk");
+    await this.persistChain;
+    await this.flush();
+    return true;
   }
 
   /** A record of this note arrived through the file engine. */

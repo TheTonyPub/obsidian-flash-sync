@@ -277,7 +277,8 @@ export class SharedFolderSession {
       const engine = new MarkdownSyncEngine({ deviceId, member: this.member, vaultId: settings.vaultId,
         vault: new PrefixedVault(this.options.vault, this.folder), store, kv, status: this.status,
         inlineLimit: this.options.inlineLimit, logger: this.options.logger, blob: this.options.blob,
-        live: live && { owns: (path) => live.owns(path), onRemoteText: (record, revision, previous) => live.onRemoteText(record, revision, previous) } });
+        live: live && { owns: (path) => live.owns(path), onRemoteText: (record, revision, previous) => live.onRemoteText(record, revision, previous),
+          adopt: (path, text, previous) => live.adopt(path, text, previous) } });
       this.engine = engine;
       await engine.start();
       this.attempts = 0;

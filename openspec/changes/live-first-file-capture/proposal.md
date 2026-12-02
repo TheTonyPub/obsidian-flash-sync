@@ -1,3 +1,5 @@
+> Approved: 2026-12-02 by the owner (Tony) on the thread decision card "Утвердить proposal live-first-file-capture и разрешить его реализацию?".
+
 ## Why
 
 At startup, before an editor binds to a note's live doc, the file engine captures a note changed on disk and publishes it as a whole-file `modify`. The note's `f.` record has often moved on through live materialization, so the CAS fails, a conflict copy is created, and the unresolved conflict keeps the note out of live editing. The member then edits whole files while others edit live, which can corrupt tables.

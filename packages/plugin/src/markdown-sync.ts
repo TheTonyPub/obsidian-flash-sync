@@ -49,6 +49,8 @@ export interface MarkdownSyncOptions {
 export interface LiveFileHook {
   owns(path: string): boolean;
   onRemoteText(record: RemoteFileRecord, revision: number, previous?: string): void;
+  /** Merges a disk change of a live-capable note into its Yjs doc; false means publish it as a file edit. */
+  adopt?(path: string, text: string, previous: string | undefined): Promise<boolean>;
 }
 
 /** A local edit waits behind an unresolved conflict of the same file; it resumes when the conflict is resolved. */
@@ -458,6 +460,16 @@ export class MarkdownSyncEngine {
     const hash = sha256Hex(bytes);
     const previous = await this.options.store.getFileByPath(path);
     if (previous?.localHash === hash && previous.state === "synced") return;
+    if (previous && content !== undefined && path.endsWith(".md") && this.options.live?.adopt &&
+      !(await this.options.store.pending()).some((item) => item.fileId === previous.fileId)) {
+      const adopted = await this.options.live.adopt(path, content, previous.baseContent).catch(() => false);
+      if (adopted) {
+        await this.options.store.putFile({ ...previous, localHash: hash, state: "synced" });
+        await this.refreshPendingCount();
+        this.options.status.refresh();
+        return;
+      }
+    }
     const fileId = previous?.fileId ?? createFileId();
     const operation: OutboxOperation = {
       operationId: crypto.randomUUID(), fileId, type: previous ? "modify" : "create", path,
