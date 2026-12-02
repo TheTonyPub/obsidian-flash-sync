@@ -1,4 +1,4 @@
-import { Compartment, EditorState, Transaction, type Extension, type TransactionSpec } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, Transaction, type Extension, type TransactionSpec } from "@codemirror/state";
 import { yCollab } from "y-codemirror.next";
 import * as Y from "yjs";
 import type { LiveHandle } from "./live-collaboration.js";
@@ -11,6 +11,36 @@ export const liveCompartment = new Compartment();
 /** Registered once for every editor; costs nothing until a binding reconfigures it. */
 export function liveEditorExtension(): Extension {
   return liveCompartment.of([]);
+}
+
+/**
+ * Narrows each local change to the characters that really differ. Obsidian's table widget
+ * rewrites whole rows with identical text; sent to Yjs as is, two members doing that at once
+ * each insert a copy and the table grows. Unchanged text must never become a Yjs edit.
+ * Pure inserts and deletes, which is all Yjs sends to the editor, are never narrowed.
+ */
+export function minimalChanges(transaction: Transaction): ChangeSet | undefined {
+  if (!transaction.docChanged) return undefined;
+  const before = transaction.startState.doc;
+  const edits: Array<{ from: number; to: number; insert: string }> = [];
+  let narrowed = false;
+  transaction.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    const old = before.sliceString(fromA, toA);
+    const next = inserted.toString();
+    const limit = Math.min(old.length, next.length);
+    let start = 0;
+    while (start < limit && old.charCodeAt(start) === next.charCodeAt(start)) start++;
+    // Never split a surrogate pair.
+    if (start > 0 && start < limit + 1 && /[\ud800-\udbff]/.test(old[start - 1]!)) start--;
+    let end = 0;
+    while (end < limit - start && old.charCodeAt(old.length - 1 - end) === next.charCodeAt(next.length - 1 - end)) end++;
+    if (end > 0 && /[\udc00-\udfff]/.test(old[old.length - end]!)) end--;
+    if (start > 0 || end > 0) narrowed = true;
+    if (old.length - start - end > 0 || next.length - start - end > 0) {
+      edits.push({ from: fromA + start, to: toA - end, insert: next.slice(start, next.length - end) });
+    }
+  });
+  return narrowed ? ChangeSet.of(edits, before.length) : undefined;
 }
 
 /** The part of a CodeMirror `EditorView` the binding uses, so it can be tested without a DOM. */
@@ -46,6 +76,13 @@ export class LiveEditorBinding {
     view.dispatch({ effects: liveCompartment.reconfigure([
       yCollab(handle.doc.text, handle.presence.awareness, { undoManager: binding.undoManager }),
       tableCursors(handle),
+      EditorState.transactionFilter.of((transaction) => {
+        const changes = minimalChanges(transaction);
+        if (!changes) return transaction;
+        const user = transaction.annotation(Transaction.userEvent);
+        return [{ changes, selection: transaction.selection, effects: transaction.effects, scrollIntoView: transaction.scrollIntoView,
+          annotations: user ? Transaction.userEvent.of(user) : undefined, sequential: false }];
+      }),
       EditorState.transactionExtender.of((transaction) =>
         transaction.docChanged && handle.doc.applyingRemote ? { annotations: Transaction.addToHistory.of(false) } : null),
     ]) });

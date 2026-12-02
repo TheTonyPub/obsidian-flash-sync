@@ -39,6 +39,16 @@ describe("live doc", () => {
     expect(seedClientId("note", "a")).not.toBe(seedClientId("note", "b"));
   });
 
+  it("does not add its own seed when another client initialized the note first", async () => {
+    const kv = new NatsKvDouble();
+    const [anna, boris] = await Promise.all([client(kv), client(kv)]);
+    // Both see an empty note and seed different text, for example one editor already holds typing.
+    await Promise.all([anna.doc.open({ text: "в табличке попробуй", revision: 1 }), boris.doc.open({ text: "в табличке попробуй!", revision: 1 })]);
+    await settle(100);
+    expect(boris.text()).toBe(anna.text());
+    expect(anna.text().split("в табличке").length - 1).toBe(1);
+  });
+
   it("merges simultaneous typing in one line", async () => {
     const kv = new NatsKvDouble();
     const anna = await client(kv);
