@@ -88,12 +88,16 @@ export class SyncSection {
     groupHeading(panel, "Collaboration", "users");
     this.collabEl = panel.createDiv({ cls: "flash-sync-summary flash-sync-collab-summary" });
     this.renderCollaboration();
-    if (!connectionConfigured(this.ctx.host.config)) {
+    const configured = connectionConfigured(this.ctx.host.config);
+    // Collaboration conflicts exist even when the personal vault is not connected, so keep them reachable.
+    if (configured || this.ctx.host.config.collaboration.enabled) {
+      this.conflictsEl = panel.createDiv({ cls: "flash-sync-conflicts" });
+      this.renderConflicts();
+    }
+    if (!configured) {
       this.renderSetup(panel);
       return;
     }
-    this.conflictsEl = panel.createDiv({ cls: "flash-sync-conflicts" });
-    this.renderConflicts();
     this.transferEl = panel.createDiv({ cls: "flash-sync-transfer" });
     this.renderTransfer();
     this.renderAppearance(panel.createDiv({ cls: "flash-sync-appearance" }));

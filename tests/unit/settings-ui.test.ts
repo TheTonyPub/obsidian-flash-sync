@@ -476,6 +476,17 @@ describe("Sync section", () => {
     await vi.waitFor(() => expect(panelOf(tab).id).toBe("flash-sync-panel-collaboration"));
   });
 
+  it("keeps the conflict list reachable when only collaboration is connected", async () => {
+    stubClipboard();
+    const { plugin, tab } = await createPlugin();
+    expect(panelOf(tab).textContent).not.toContain("No conflicts");
+    plugin.config.collaboration.enabled = true;
+    await tab.display();
+    const panel = panelOf(tab);
+    expect(panel.textContent).toContain("This vault isn't syncing yet");
+    expect(panel.textContent).toContain("Conflicts");
+  });
+
   it("offers Paste transfer code first and Set up manually second on first run", async () => {
     stubClipboard();
     const { tab } = await createPlugin();
