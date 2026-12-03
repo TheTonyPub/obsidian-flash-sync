@@ -153,6 +153,37 @@ describe("durable conflict lifecycle contracts", () => {
     await close(local); await close(other);
   });
 
+  it("merges edits parked behind a conflict into the live doc and drops them", async () => {
+    const kv = new NatsKvDouble();
+    const local = await replica("adopt-local", kv, "same\n");
+    const other = await replica("adopt-remote", kv);
+    local.engine.stop();
+    local.vault.write("note.md", bytes("LOCAL\n"));
+    const savedGet = kv.get.bind(kv);
+    kv.get = () => { throw new Error("offline"); };
+    await local.engine.capture("note.md", "LOCAL\n");
+    kv.get = savedGet;
+    await other.engine.capture("note.md", "REMOTE\n");
+    await local.engine.start();
+    expect(await local.store.unresolvedConflicts()).toHaveLength(1);
+    local.engine.stop();
+    kv.get = () => { throw new Error("offline"); };
+    await local.engine.capture("note.md", "LOCAL AGAIN\n");
+    await local.engine.capture("note.md", "LOCAL AGAIN 2\n");
+    kv.get = savedGet;
+    await other.engine.capture("note.md", "REMOTE AGAIN\n");
+    local.engine.stop();
+    const calls: Array<{ text: string; force?: boolean }> = [];
+    const engine = new MarkdownSyncEngine({ deviceId: "adopt-local", kv, vault: local.vault, store: local.store, status: local.status, debounceMs: 0,
+      live: { owns: () => false, onRemoteText: () => {}, adopt: async (_path, text, _previous, options) => { calls.push({ text, force: options?.force }); return true; } } });
+    await engine.start();
+    await engine.settle();
+    expect(calls).toEqual([{ text: "LOCAL AGAIN 2\n", force: true }]);
+    expect(await local.store.pending()).toHaveLength(0);
+    engine.stop();
+    await close(local); await close(other);
+  });
+
   it("records a distinct path collision and bootstrap preserved copies before unresolved status", async () => {
     const kv = new NatsKvDouble();
     const state = await replica("device", kv, "LOCAL\n");

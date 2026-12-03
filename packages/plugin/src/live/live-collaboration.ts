@@ -53,14 +53,14 @@ export class LiveCollaboration {
   }
 
   /** Opens a synced note live; undefined for notes the shared vault does not know yet. */
-  async open(path: string, editorText: string): Promise<LiveHandle | undefined> {
+  async open(path: string, editorText: string, force = false): Promise<LiveHandle | undefined> {
     if (this.closed) return undefined;
     const entry = await this.options.store.getFileByPath(path);
     if (!entry || entry.deleted || entry.kind === "blob") return undefined;
     let session = this.sessions.get(entry.fileId);
     // Unsynced file edits publish first; a note goes live once the file engine is caught up.
     // A note that is already live stays live, for example while its rename uploads.
-    if (!session && entry.state !== "synced") return undefined;
+    if (!session && entry.state !== "synced" && !force) return undefined;
     if (!session) {
       const created: Session = { fileId: entry.fileId, path, refs: 0, ready: Promise.resolve(),
         doc: undefined as unknown as LiveDoc, presence: undefined as unknown as LivePresence };
@@ -122,11 +122,11 @@ export class LiveCollaboration {
    * (synced, and open live or last written from Yjs) the change is merged into its doc as
    * typing; false means the caller must publish it as an ordinary file edit.
    */
-  async adopt(path: string, text: string, previous: string | undefined): Promise<boolean> {
+  async adopt(path: string, text: string, previous: string | undefined, options: { force?: boolean } = {}): Promise<boolean> {
     if (this.closed || previous === undefined) return false;
     const entry = await this.options.store.getFileByPath(path);
-    if (!entry || entry.deleted || entry.kind === "blob" || entry.state !== "synced") return false;
-    if (!this.sessions.has(entry.fileId)) {
+    if (!entry || entry.deleted || entry.kind === "blob" || (entry.state !== "synced" && !options.force)) return false;
+    if (!this.sessions.has(entry.fileId) && !options.force) {
       let head: Awaited<ReturnType<typeof this.options.kv.get>> | undefined;
       try { head = await this.options.kv.get(`f.${entry.fileId}`); } catch { head = undefined; }
       let live = false;
@@ -135,7 +135,7 @@ export class LiveCollaboration {
     }
     let handle: LiveHandle | undefined;
     try {
-      handle = await this.open(path, previous);
+      handle = await this.open(path, previous, options.force === true);
       if (!handle) { this.options.logger?.debug("live.adopt", { fileId: entry.fileId, result: "not-opened" }); return false; }
       const merged = await handle.doc.mergeLocalText(text, previous);
       this.options.logger?.debug("live.adopt", { fileId: entry.fileId, result: merged ? "merged" : "base-mismatch", length: text.length });
