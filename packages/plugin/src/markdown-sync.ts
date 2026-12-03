@@ -50,7 +50,7 @@ export interface LiveFileHook {
   owns(path: string): boolean;
   onRemoteText(record: RemoteFileRecord, revision: number, previous?: string): void;
   /** Merges a disk change of a live-capable note into its Yjs doc; false means publish it as a file edit. */
-  adopt?(path: string, text: string, previous: string | undefined): Promise<boolean>;
+  adopt?(path: string, text: string, previous: string | undefined, options?: { force?: boolean }): Promise<boolean>;
 }
 
 /** A local edit waits behind an unresolved conflict of the same file; it resumes when the conflict is resolved. */
@@ -941,6 +941,7 @@ export class MarkdownSyncEngine {
           continue;
         }
         const waiting = error instanceof ConflictReviewPending;
+        if (waiting && await this.adoptParkedEdits(operation)) { blockedFiles.delete(operation.fileId); continue; }
         const delay = waiting ? CONFLICT_REVIEW_RETRY_MS : retryDelay(operation.retryCount);
         if (waiting) this.options.logger?.debug("outbox.waiting_for_conflict_review", { operationType: operation.type, retryCount: operation.retryCount });
         else this.options.logger?.error("outbox.publish_failed", error, { operationType: operation.type, retryCount: operation.retryCount });
@@ -956,6 +957,34 @@ export class MarkdownSyncEngine {
     }
     await this.refreshPendingCount();
     status.refresh();
+  }
+
+  /**
+   * File edits of a note wait behind its unresolved conflict, which also keeps the note out of live
+   * editing. Each queued edit is a whole-file snapshot, so the newest one is merged into the note's
+   * Yjs doc against the oldest base and all of them are dropped; the conflict copy stays as the
+   * preserved version. False leaves the edits queued.
+   */
+  private async adoptParkedEdits(operation: OutboxOperation): Promise<boolean> {
+    const { store, status } = this.options;
+    if (operation.type !== "modify" || !operation.path.endsWith(".md") || !this.options.live?.adopt) return false;
+    const queued = (await store.pending()).filter((item) => item.fileId === operation.fileId);
+    if (!queued.length || queued.some((item) => item.type !== "modify" || item.content === undefined || this.isHeld(item))) return false;
+    const byAge = [...queued].sort((left, right) => left.createdAt - right.createdAt);
+    const oldest = byAge[0]!;
+    const newest = byAge[byAge.length - 1]!;
+    let merged = false;
+    try { merged = await this.options.live.adopt(newest.path, newest.content!, oldest.baseContent, { force: true }); }
+    catch (error) { this.options.logger?.error("live.adopt_parked_failed", error, { fileId: operation.fileId }); }
+    if (!merged) return false;
+    for (const item of queued) await store.confirm(item.operationId);
+    const indexed = await store.getFile(operation.fileId);
+    if (indexed) await store.putFile({ ...indexed, localHash: newest.localHash, state: "synced" });
+    status.clearError(`outbox:${operation.fileId}`);
+    this.options.logger?.debug("outbox.parked_edits_adopted", { fileId: operation.fileId, edits: queued.length });
+    await this.refreshPendingCount();
+    status.refresh();
+    return true;
   }
 
   private async publishOne(operation: OutboxOperation): Promise<void> {

@@ -10,6 +10,9 @@
 - [x] 2.2 Add `LiveCollaboration.adopt(path, text, previous)` (headless open, live-capable test, release) and `LiveFileHook.adopt`; wire in `shared-folder.ts`. Done when: tests cover live record head, open session, unsynced note and offline fallback.
 - [x] 2.3 Call the hook from `captureOne` before queueing; on success update the index hash without an outbox operation. Done when: a simulation test in `tests/simulation/live-editing.test.ts` shows no `modify`, no conflict copy and the text in both clients after a startup capture.
 
+## 2b. Notes stuck behind a conflict
+- [x] 2.4 Merge file edits parked behind an unresolved conflict into the note's Yjs doc (newest snapshot against the oldest base) and drop them; real line conflicts stay parked. Done when: `conflict-lifecycle-contract.test.ts` "merges edits parked behind a conflict" passes.
+
 ## 3. Logging
 - [x] 3.1 Log `live.adopt` (result, reason) in the recent log without note content. Done when: a test asserts the entry and its fields.
 
