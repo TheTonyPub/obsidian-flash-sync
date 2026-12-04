@@ -765,4 +765,65 @@ describe("durable conflict lifecycle contracts", () => {
     expect((await reopened.conflictHistory()).length).toBe(history.length);
     reopened.close();
   });
+
+  describe("refreshing a stale conflict", () => {
+    type Refreshable = ResolutionEngine & { refreshConflict: (operationId: string) => Promise<unknown> };
+
+    async function stale(name: string, disk: string, copyText: string | undefined) {
+      const kv = new NatsKvDouble();
+      const state = await replica(name, kv, disk);
+      const fileId = (await state.store.getFileByPath("note.md"))!.fileId;
+      state.engine.stop();
+      const original = remote(fileId, "note.md", "REMOTE\n");
+      const detectedRevision = kv.put(`f.${fileId}`, encodeRecord(original));
+      if (copyText !== undefined) state.vault.write("note.conflict.md", bytes(copyText));
+      const operationId = `refresh-${crypto.randomUUID()}`;
+      await state.store.putConflict({ operationId, originalFileId: fileId, originalPath: "note.md", copyFileId: "copy",
+        copyPath: "note.conflict.md", remoteRevision: detectedRevision, lifecycle: "unresolved", context: "merge",
+        canonicalPath: "note.md", remotePath: "note.md", detectionRemoteHash: original.contentHash,
+        detectionLocalHash: sha256Hex(bytes(disk)), detectionCopyHash: copyText === undefined ? undefined : sha256Hex(bytes(copyText)),
+        detectionRemoteDeleted: false, kind: original.kind } as unknown as ConflictRecord);
+      kv.put(`f.${fileId}`, encodeRecord(remote(fileId, "note.md", "NEWER REMOTE\n")));
+      return { kv, state, operationId, fileId };
+    }
+
+    it("rebinds the conflict to the current server record without touching notes, outbox or server", async () => {
+      const { kv, state, operationId, fileId } = await stale("refresh-rebind", "LOCAL\n", "LOCAL\n");
+      const engine = state.engine as Refreshable;
+      await expect(engine.keepRemote(operationId)).rejects.toThrow("Remote changed");
+      const revision = kv.get(`f.${fileId}`)!.revision;
+      expect(typeof engine.refreshConflict).toBe("function");
+      await engine.refreshConflict(operationId);
+      const record = await state.store.getConflict(operationId) as LifecycleRecord;
+      expect(record).toMatchObject({ lifecycle: "unresolved", remoteRevision: revision, detectionRemoteHash: sha256Hex(bytes("NEWER REMOTE\n")) });
+      expect(kv.get(`f.${fileId}`)!.revision).toBe(revision);
+      expect(text(state.vault, "note.md")).toBe("LOCAL\n");
+      expect(await state.store.pending()).toHaveLength(0);
+      expect((await (state.store as HistoryStore).conflictHistory()).some((entry) => entry.event === "refreshed")).toBe(true);
+      await engine.keepRemote(operationId);
+      expect(text(state.vault, "note.md")).toBe("NEWER REMOTE\n");
+      await close(state);
+    });
+
+    it("lets a refreshed conflict be marked resolved when the copy was deleted, uploading differing disk text under CAS", async () => {
+      const { kv, state, operationId, fileId } = await stale("refresh-mark", "DISK ONLY\n", undefined);
+      const engine = state.engine as Refreshable;
+      await expect(engine.markResolved(operationId)).rejects.toThrow("Remote changed");
+      await engine.refreshConflict(operationId);
+      await engine.markResolved(operationId);
+      await state.engine.settle();
+      expect((await state.store.getConflict(operationId) as LifecycleRecord).lifecycle).not.toBe("unresolved");
+      expect(decodeRecord(kv.get(`f.${fileId}`)!.value).content).toBe("DISK ONLY\n");
+      await close(state);
+    });
+
+    it("rejects unknown or already resolved conflicts and keeps a missing copy a Keep-my-version error", async () => {
+      const { state, operationId } = await stale("refresh-errors", "LOCAL\n", undefined);
+      const engine = state.engine as Refreshable;
+      await expect(engine.refreshConflict("missing")).rejects.toThrow("Unknown conflict");
+      await engine.refreshConflict(operationId);
+      await expect(engine.keepLocalCopy(operationId)).rejects.toThrow("Conflict copy is missing");
+      await close(state);
+    });
+  });
 });

@@ -325,7 +325,7 @@ function stubConflicts(plugin: EasySyncPlugin, conflicts: unknown[], engine: Rec
     conflictHistory: vi.fn().mockResolvedValue(history),
   };
   (plugin as unknown as { engine: unknown }).engine = { compareConflict: vi.fn(), keepRemote: vi.fn(), keepLocalCopy: vi.fn(),
-    markResolved: vi.fn(), ...engine };
+    refreshConflict: vi.fn(), markResolved: vi.fn(), ...engine };
 }
 
 const conflict = (operationId: string, path: string, lifecycle: "unresolved" | "pending-sync" = "unresolved") => ({
@@ -682,6 +682,17 @@ describe("Sync conflicts", () => {
     findButton(panelOf(tab), "History").click();
     await vi.waitFor(() => expect(panelOf(tab).textContent).toContain("Conflict history"));
     await vi.waitFor(() => expect(panelOf(tab).textContent).toContain("detected: merge"));
+  });
+
+  it("refreshes a stale conflict from the settings and reloads the list", async () => {
+    stubClipboard();
+    const { plugin, tab } = await createConfiguredPlugin();
+    const refreshConflict = vi.fn().mockResolvedValue(undefined);
+    stubConflicts(plugin, [conflict("conflict-1", "Weekly plan.md")], { refreshConflict });
+    tab.display();
+    await vi.waitFor(() => expect(panelOf(tab).textContent).toContain("Weekly plan.md"));
+    findButton(panelOf(tab), "Refresh").click();
+    await vi.waitFor(() => expect(refreshConflict).toHaveBeenCalledWith("conflict-1"));
   });
 
   it("keeps Mark resolved secondary to both choices and the comparison", async () => {

@@ -5,7 +5,7 @@
 ## Decisions
 
 1. **`MarkdownSyncEngine.refreshConflict(operationId)`** reads `f.<originalFileId>`, then updates the record: `remoteRevision`, `detectionRemoteHash`, `detectionRemoteDeleted`, `remotePath`, `kind`, and `detectionCopyHash` from the current copy (cleared when the copy is gone). It appends history `event: "refreshed"`. It never writes notes, the outbox or KV. Rejected: relaxing the staleness guard in every action, which could overwrite a newer remote version without the user seeing it.
-2. **Refresh is explicit**, shown when the live comparison reports `stale.remote`, followed by the comparison so the user decides on current data. Rejected: refreshing silently on open, which would hide that the server changed.
+2. **Refresh is explicit** and always listed beside "Mark resolved" (staleness needs a server read per conflict, so it is not precomputed); the user then compares current data. Rejected: refreshing silently on open, which would hide that the server changed.
 3. **Disk text that differs from the server**: after refresh, "Mark resolved" queues the existing `manual-edit` modify with `baseRevision` set to the refreshed head, so CAS still orders it. Its dialog names the effect. A deleted remote stays handled by the existing delete path.
 4. **Host wiring** adds `refreshConflict` beside the other actions and routes by owner like them.
 

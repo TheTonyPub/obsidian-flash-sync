@@ -234,6 +234,7 @@ export class SharedFolderSession {
   }
 
   compareConflict(operationId: string): ReturnType<MarkdownSyncEngine["compareConflict"]> { return this.requireEngine().compareConflict(operationId); }
+  refreshConflict(operationId: string): Promise<void> { return this.requireEngine().refreshConflict(operationId); }
   keepRemote(operationId: string): Promise<void> { return this.requireEngine().keepRemote(operationId); }
   keepLocalCopy(operationId: string): Promise<void> { return this.requireEngine().keepLocalCopy(operationId); }
   markResolved(operationId: string): Promise<void> { return this.requireEngine().markResolved(operationId); }

@@ -396,8 +396,17 @@ export class SyncSection {
     } });
     const manual = footer.createDiv({ cls: "flash-sync-manual" });
     manual.createSpan({ cls: "flash-sync-muted", text: "Merged by hand?" });
+    button(manual, "Refresh", { cls: "flash-sync-quiet", onClick: async () => {
+      done();
+      try {
+        await host.refreshConflict(id);
+        new Notice("Conflict refreshed to the current server version.");
+        await this.ctx.reloadConflicts();
+      } catch (error) { new Notice(`Unable to refresh the conflict: ${host.safeDiagnostic(error)}`); }
+    } });
     button(manual, "Mark resolved", { cls: "flash-sync-quiet", onClick: () => confirm("Mark resolved",
-      "Use this after you merged or deleted the copies yourself. Your notes are not changed.", () => host.markConflictResolved(id)) });
+      "Use this after you merged or deleted the copies yourself. If the note on this device differs from the server, " +
+      "its text is uploaded as the server version.", () => host.markConflictResolved(id)) });
   }
 
   private renderTransfer(): void {

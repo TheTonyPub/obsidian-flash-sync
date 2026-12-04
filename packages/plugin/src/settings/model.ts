@@ -132,6 +132,7 @@ export interface SettingsHost {
   getConflicts(): Promise<ConflictRecord[]>;
   getConflictHistory(): Promise<ConflictHistoryEntry[]>;
   createConflictReview(operationId: string): Promise<string>;
+  refreshConflict(operationId: string): Promise<void>;
   keepRemote(operationId: string): Promise<void>;
   keepLocalCopy(operationId: string): Promise<void>;
   markConflictResolved(operationId: string): Promise<void>;

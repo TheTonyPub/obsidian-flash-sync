@@ -909,7 +909,7 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
   }
 
   /** The shared session when it holds this conflict, otherwise the personal engine. */
-  private async conflictOwner(operationId: string): Promise<Pick<MarkdownSyncEngine, "compareConflict" | "keepRemote" | "keepLocalCopy" | "markResolved">> {
+  private async conflictOwner(operationId: string): Promise<Pick<MarkdownSyncEngine, "compareConflict" | "refreshConflict" | "keepRemote" | "keepLocalCopy" | "markResolved">> {
     if (this.shared && await this.shared.ownsConflict(operationId)) return this.shared;
     if (!this.engine) throw new Error("Conflict resolution is unavailable until sync starts");
     return this.engine;
@@ -955,6 +955,10 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
     }));
     await this.app.workspace.openLinkText(path, "", false);
     return path;
+  }
+
+  async refreshConflict(operationId: string): Promise<void> {
+    await (await this.conflictOwner(operationId)).refreshConflict(operationId);
   }
 
   async keepRemote(operationId: string): Promise<void> {
