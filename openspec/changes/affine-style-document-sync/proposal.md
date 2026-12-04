@@ -1,3 +1,5 @@
+> Approved: 2026-12-04 by the owner (Tony) on the thread decision card "Поставить Approved в proposal #38 и начать реализацию?" (stages 1-3 in order, stop after each stage for owner checks).
+
 ## Why
 
 In the shared folder, a note is edited as a whole file unless an editor holds its Yjs doc, so concurrent edits meet at a KV revision and become conflict copies, "Remote changed" errors and notes stuck in the upload queue. AFFiNE avoids this: its document is always a CRDT, files on disk are a projection checked against a stored checkpoint, and sync exchanges state-vector diffs. The owner asked to follow that model.
