@@ -147,7 +147,7 @@ export class SyncSection {
     button(actions, "Show collaborators", { icon: "users", onClick: () => { void host.showCollaborators?.(); } });
     button(actions, "Collaboration settings", { onClick: () => this.ctx.openSection("collaboration") });
     if (status && status.pending > 0) {
-      card.createDiv({ cls: "flash-sync-fact-detail", text: `${status.pending} ${status.pending === 1 ? "note" : "notes"} waiting to upload` });
+      card.createDiv({ cls: "flash-sync-fact-detail flash-sync-summary-foot", text: `${status.pending} ${status.pending === 1 ? "note" : "notes"} waiting to upload` });
     }
   }
 

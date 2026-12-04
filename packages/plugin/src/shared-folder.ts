@@ -5,7 +5,7 @@ import { CONFLICT_REVIEW_FOLDER } from "./conflict-review-note.js";
 import { SyncStatus, type KvPort, type VaultConnectionConfig } from "./connection.js";
 import { errorSummary, type PluginLogger } from "./diagnostics.js";
 import type { BlobPort } from "./blob-storage.js";
-import type { LocalStore } from "./local-store.js";
+import type { ConflictHistoryEntry, ConflictRecord, LocalStore } from "./local-store.js";
 import { LiveRoster, rosterSubject, type RosterMember, type RosterOptions } from "./live/roster.js";
 import { LiveCollaboration, type LiveHandle } from "./live/live-collaboration.js";
 import type { OfflineVersions } from "./live/offline-conflict.js";
@@ -211,6 +211,32 @@ export class SharedFolderSession {
     if (remote) this.engine?.scheduleCapture(remote, content);
     return true;
   }
+
+  /** Unresolved conflicts of the shared folder, with paths shown as vault paths. */
+  async conflicts(): Promise<ConflictRecord[]> {
+    if (!this.store) return [];
+    const local = (path: string) => `${this.folder}/${path}`;
+    return (await this.store.unresolvedConflicts()).map((item) => ({ ...item, originalPath: local(item.originalPath), copyPath: local(item.copyPath) }));
+  }
+
+  async conflictHistory(): Promise<ConflictHistoryEntry[]> {
+    return this.store ? this.store.conflictHistory() : [];
+  }
+
+  /** True when the conflict belongs to the shared folder; resolution then goes through this session's engine. */
+  async ownsConflict(operationId: string): Promise<boolean> {
+    return Boolean(await this.store?.getConflict(operationId));
+  }
+
+  private requireEngine(): MarkdownSyncEngine {
+    if (!this.engine) throw new Error("Conflict resolution is unavailable until the shared folder is connected");
+    return this.engine;
+  }
+
+  compareConflict(operationId: string): ReturnType<MarkdownSyncEngine["compareConflict"]> { return this.requireEngine().compareConflict(operationId); }
+  keepRemote(operationId: string): Promise<void> { return this.requireEngine().keepRemote(operationId); }
+  keepLocalCopy(operationId: string): Promise<void> { return this.requireEngine().keepLocalCopy(operationId); }
+  markResolved(operationId: string): Promise<void> { return this.requireEngine().markResolved(operationId); }
 
   start(): Promise<void> {
     this.stopped = false;
