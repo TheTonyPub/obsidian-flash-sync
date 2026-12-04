@@ -169,6 +169,8 @@ describe("durable conflict lifecycle contracts", () => {
     local.engine.stop();
     kv.get = () => { throw new Error("offline"); };
     await local.engine.capture("note.md", "LOCAL AGAIN\n");
+    // The outbox orders by creation time in milliseconds; a tie would make the newest edit ambiguous.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await local.engine.capture("note.md", "LOCAL AGAIN 2\n");
     kv.get = savedGet;
     await other.engine.capture("note.md", "REMOTE AGAIN\n");
