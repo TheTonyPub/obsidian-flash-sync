@@ -1114,6 +1114,20 @@ body.is-mobile .modal.flash-sync-sheet {
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
 }
+.flash-sync-queue-title {
+  margin-top: var(--size-4-4);
+}
+.flash-sync-queue-attention {
+  color: var(--text-warning);
+  font-size: var(--font-ui-smaller);
+}
+.flash-sync-queue-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
 .flash-sync-collaborators-list {
   list-style: none;
   margin: 0;
