@@ -234,6 +234,11 @@ export class SyncSection {
     }
     const queue = fact("Waiting to upload", queueFact(status), false);
     if (status.held) button(queue, "Review sync scope", { cls: "flash-sync-link", onClick: () => this.ctx.openSection("advanced") });
+    if (status.stuckPaths.length) {
+      const list = queue.createEl("ul", { cls: "flash-sync-fact-detail" });
+      for (const path of status.stuckPaths.slice(0, 5)) list.createEl("li", { text: path });
+      if (status.stuckPaths.length > 5) list.createEl("li", { text: `and ${status.stuckPaths.length - 5} more` });
+    }
 
     const message = status.connectionError || status.attachmentError || status.lastError;
     if (message) {

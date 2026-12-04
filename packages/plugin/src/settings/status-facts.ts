@@ -59,7 +59,8 @@ export function queueFact(status: SyncStatus): StatusFact {
   if (status.pending === 0 && status.blobsPending === 0) return { tone: "gray", value: "Nothing", detail: `0 notes · 0 attachments${held}` };
   const parts = [status.pending ? count(status.pending, "note", "notes") : "",
     status.blobsPending ? count(status.blobsPending, "attachment", "attachments") : ""].filter(Boolean);
-  return { tone: "yellow", value: parts.join(" · "), detail: `${status.connected ? "Uploading" : "Saved on this device"}${held}` };
+  const attention = status.stuck ? ` · ${status.stuck} ${status.stuck === 1 ? "needs" : "need"} attention` : "";
+  return { tone: "yellow", value: parts.join(" · "), detail: `${status.connected ? "Uploading" : "Saved on this device"}${attention}${held}` };
 }
 
 /** Short relative age for display; wall-clock time is never used for ordering. */

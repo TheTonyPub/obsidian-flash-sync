@@ -3,9 +3,9 @@
 - Read `proposal.md`, `design.md`, the spec deltas, `markdown-sync.ts` (`publishOne`, `captureOne`, `adoptParkedEdits`), `local-store.ts`, `live/live-collaboration.ts` (`adopt`), `live/live-doc.ts`, `shared-folder.ts`. Base `dev`; local-only, TDD (RED before behavior code), no secrets. One owner. Stages ship separately; stop after each for owner acceptance. `refresh-stale-conflict` is independent and goes first.
 
 ## 1. Stage 1: per-note queue
-- [ ] 1.1 Key outbox error, retry and next attempt by `fileId`; one failing note never delays others. Done when: a unit test with 24 queued notes and one failing shows 24 published.
-- [ ] 1.2 Split status into waiting and needs-attention counts; list stuck notes in settings with their error. Done when: `settings-ui.test.ts` covers both lines.
-- [ ] 1.3 Skip writing doc or remote text over a file that differs from its last known hash. Done when: a test shows the file kept and the write retried after merge.
+- [x] 1.1 Key outbox error, retry and next attempt by `fileId`; one failing note never delays others. Done when: a unit test with 24 queued notes and one failing shows 24 published.
+- [x] 1.2 Split status into waiting and needs-attention counts; list stuck notes in settings with their error. Done when: `settings-ui.test.ts` covers both lines.
+- [x] 1.3 Skip writing doc or remote text over a file that differs from its last known hash. Done when: a test shows the file kept and the write retried after merge.
 
 ## 2. Stage 2: checkpoints
 - [ ] 2.1 Add the `checkpoints` store (version bump) with get/put/delete in `local-store.ts`. Done when: migration and persistence tests pass.
