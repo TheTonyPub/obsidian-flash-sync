@@ -23,7 +23,7 @@ The plugin SHALL NOT write doc text over a note whose file differs from its chec
 - **THEN** the file is kept, a candidate note appears beside it and no data is dropped
 
 ### Requirement: Text notes of the shared folder are Yjs-first
-Edits to text `.md` of the shared folder SHALL be recorded as doc updates in the live outbox and published as `y.` keys. `f.<fileId>` SHALL be materialized from the doc by CAS and SHALL NOT be the place where concurrent text edits are merged. A conflict copy SHALL be created only when a file cannot be merged into the doc.
+Edits to text `.md` of the shared folder SHALL be recorded as doc updates in the live outbox and published as `y.` keys. `f.<fileId>` SHALL keep only path, tombstone, `fileId` and hash for these notes, and concurrent text edits SHALL NOT be merged there. A conflict copy SHALL be created only when a file cannot be merged into the doc.
 
 #### Scenario: Concurrent edits, one member offline
 - **WHEN** two members change the same line and one reconnects later

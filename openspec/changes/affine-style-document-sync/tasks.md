@@ -15,7 +15,7 @@
 
 ## 3. Stage 3: Yjs-first (setting, default off)
 - [ ] 3.1 Route text `.md` capture of the shared folder to doc updates; stop publishing whole-file `modify` for them. Done when: simulation shows no `modify` and no conflict copy on concurrent line edits.
-- [ ] 3.2 Materialize `f.<fileId>` from the doc by CAS from the merging client; reconcile prefers the doc and logs divergence. Done when: tests cover old-client reads and CAS retry.
+- [ ] 3.2 Keep `f.<fileId>` as metadata only (path, tombstone, hash), updated by CAS; reconcile prefers the doc and logs divergence. Done when: tests cover path, rename, delete and CAS retry.
 - [ ] 3.3 Cover offline accumulation, replay idempotency, rename and delete with pending updates. Done when: simulation tests pass.
 
 ## 4. Stage 4 (optional)

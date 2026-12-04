@@ -10,7 +10,7 @@ Here, `publishOne` CAS-publishes whole `f.` records and `resolveMarkdown` (diff3
 2. **Checkpoint per note** in IndexedDB `checkpoints` (`fileId`, Yjs `state`, `markdown`, `hash`), generalizing `LiveDocRecord.base`. Written only after the file and the doc agree. Rejected: keeping `baseContent` in each outbox operation; it is one stale string per edit and loses the Yjs identity needed for a true merge.
 3. **File edit = three-way merge into Yjs** from the checkpoint (base), the current doc (ours) and the file (theirs), applied as a doc update and persisted in `live-outbox` before it counts as pending. Rejected: diff3 between file versions on a revision mismatch (current behavior).
 4. **Guard, not overwrite**: writing a note from the doc is skipped while the file differs from the checkpoint; the doc text is written as `<name>.candidate-<member>.md` only if the merge fails verification. Reuses `applyGuards`. Rejected: last write wins.
-5. **Source of truth by note, not by session**: text `.md` in the shared folder are live-capable from first sync. `f.<fileId>` stays, materialized by the lowest open client (as now) or, with no editor open, by the client that merged the edit, by CAS. Rejected: dropping `f.` records; old clients and blob-less readers depend on them.
+5. **Source of truth by note, not by session**: text `.md` in the shared folder are live-capable from first sync. No old clients exist, so `f.<fileId>` for these notes keeps only metadata (path, tombstone, `fileId`, hash) and the text lives in `y.*`; path ownership, rename and delete stay as they are. Rejected: dropping `f.` records, which carry path and delete ordering.
 6. **Per-note queue state**: the outbox error, retry count and next attempt are keyed by `fileId`; `pending` counts notes with work not marked stuck, and settings list stuck notes separately. Rejected: a global backoff.
 7. **State-vector push (stage 4)**: store the remote state vector per note and publish `diffUpdate` only; compaction keeps current thresholds. Rejected for stage 1-3: the update log is already idempotent.
 
@@ -18,9 +18,11 @@ Here, `publishOne` CAS-publishes whole `f.` records and `resolveMarkdown` (diff3
 
 - [Checkpoint drifts from the file] → verify by re-export before trusting it; on mismatch fall back to the file path and log `checkpoint.mismatch`.
 - [Merge reshapes tables or formatting] → reuse `minimalChanges` and the table formatting filter; tests on tables.
-- [Doc and `f.` record disagree] → `f.` is derived; reconcile prefers the doc and logs the divergence.
+- [Doc and `f.` hash disagree] → reconcile prefers the doc and logs the divergence.
 - [Larger local state] → checkpoints only for shared-folder `.md`; size capped by the inline limit.
 
 ## Migration
 
-IndexedDB gains a store (version bump, no data loss). Checkpoints are built lazily from `LiveDocRecord.base` or the first successful merge. Older clients keep reading `f.` records; stage 3 is enabled per vault by a setting default-off until accepted.
+IndexedDB gains a store (version bump, no data loss). Checkpoints are built lazily from `LiveDocRecord.base` or the first successful merge. Stage 3 is enabled per vault by a setting default-off until accepted.
+
+Affected: conflict review, queue counters, reconcile on reconnect, file writes (`applyGuards`), IndexedDB. Unchanged: cursors, blobs/S3, personal vault, server, `fos`. Check: sync-scope exclusions, manual-edit resolution for Yjs-first notes.
