@@ -897,16 +897,26 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
   }
 
   async getConflicts(): Promise<ConflictRecord[]> {
-    return this.store ? this.store.unresolvedConflicts() : [];
+    const personal = this.store ? await this.store.unresolvedConflicts() : [];
+    const shared = this.shared ? await this.shared.conflicts() : [];
+    return [...personal, ...shared];
   }
 
   async getConflictHistory(): Promise<ConflictHistoryEntry[]> {
-    return this.store ? this.store.conflictHistory() : [];
+    const personal = this.store ? await this.store.conflictHistory() : [];
+    const shared = this.shared ? await this.shared.conflictHistory() : [];
+    return [...personal, ...shared].sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** The shared session when it holds this conflict, otherwise the personal engine. */
+  private async conflictOwner(operationId: string): Promise<Pick<MarkdownSyncEngine, "compareConflict" | "keepRemote" | "keepLocalCopy" | "markResolved">> {
+    if (this.shared && await this.shared.ownsConflict(operationId)) return this.shared;
+    if (!this.engine) throw new Error("Conflict resolution is unavailable until sync starts");
+    return this.engine;
   }
 
   async compareConflict(operationId: string): Promise<ConflictComparison> {
-    if (!this.engine) throw new Error("Conflict review is unavailable until sync starts");
-    return this.engine.compareConflict(operationId);
+    return (await this.conflictOwner(operationId)).compareConflict(operationId);
   }
 
   /**
@@ -948,18 +958,15 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
   }
 
   async keepRemote(operationId: string): Promise<void> {
-    if (!this.engine) throw new Error("Conflict resolution is unavailable until sync starts");
-    await this.engine.keepRemote(operationId);
+    await (await this.conflictOwner(operationId)).keepRemote(operationId);
   }
 
   async keepLocalCopy(operationId: string): Promise<void> {
-    if (!this.engine) throw new Error("Conflict resolution is unavailable until sync starts");
-    await this.engine.keepLocalCopy(operationId);
+    await (await this.conflictOwner(operationId)).keepLocalCopy(operationId);
   }
 
   async markConflictResolved(operationId: string): Promise<void> {
-    if (!this.engine) throw new Error("Conflict resolution is unavailable until sync starts");
-    await this.engine.markResolved(operationId);
+    await (await this.conflictOwner(operationId)).markResolved(operationId);
   }
 }
 

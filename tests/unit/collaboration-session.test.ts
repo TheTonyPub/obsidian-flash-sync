@@ -69,8 +69,28 @@ describe("shared folder session", () => {
       openStore: async (name) => { const store = await LocalStore.open(`${name}-${crypto.randomUUID()}`, indexedDBDouble.indexedDB); stores.push(store); return store; },
       retryDelay: (attempt) => attempt > 2 ? undefined : 5,
     });
-    return { shared, connectFn };
+    return { shared, connectFn, stores };
   }
+
+  it("lists and resolves shared-folder conflicts through the shared session", async () => {
+    const kv = new NatsKvDouble();
+    const vault = new VaultDouble();
+    vault.write("Team/plan.md", enc("draft"));
+    const { shared, stores } = await session(kv, vault);
+    await shared.start();
+    await wait();
+    const [file] = await stores[0]!.files();
+    await stores[0]!.putConflict({ operationId: "op-1", originalFileId: file!.fileId, originalPath: "plan.md", copyFileId: "c-1",
+      copyPath: "plan.conflict-anna.md", remoteRevision: 1, lifecycle: "unresolved" });
+    const listed = await shared.conflicts();
+    expect(listed.map((item) => [item.originalPath, item.copyPath])).toEqual([["Team/plan.md", "Team/plan.conflict-anna.md"]]);
+    expect(await shared.ownsConflict("op-1")).toBe(true);
+    expect(await shared.ownsConflict("other")).toBe(false);
+    await shared.markResolved("op-1");
+    expect(await shared.conflicts()).toEqual([]);
+    expect((await shared.conflictHistory()).some((entry) => entry.outcome === "manual-match")).toBe(true);
+    await shared.stop();
+  });
 
   it("connects to the shared bucket, syncs the folder and records the member", async () => {
     const kv = new NatsKvDouble();

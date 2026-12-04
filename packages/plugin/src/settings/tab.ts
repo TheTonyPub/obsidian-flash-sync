@@ -69,6 +69,7 @@ export class EasySyncSettingTab extends PluginSettingTab {
   /** The shared folder session changed state; only its status label updates. */
   onSharedStatus(): void {
     if (!this.panel) return;
+    void this.loadConflicts();
     if (this.activeSection === "collaboration") this.collaborationSection.refresh();
     else if (this.activeSection === "sync") this.syncSection.renderCollaboration();
   }
