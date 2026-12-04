@@ -10,6 +10,16 @@ export interface CollaboratorsSource {
   state(): { enabled: boolean; label: string };
   openNote(path: string): void;
   openSettings(): void;
+  /** Upload queue of each vault this plugin syncs; sections with nothing queued are not shown. */
+  queue?(): QueueSection[];
+}
+
+export interface QueueSection {
+  label: string;
+  /** Notes waiting to upload, stuck ones included. */
+  pending: number;
+  /** Paths of notes that keep failing or wait behind a conflict. */
+  stuck: string[];
 }
 
 /** Display text for a member's current note: its file name without the folder or extension. */
@@ -43,6 +53,7 @@ export class CollaboratorsView extends ItemView {
       root.createEl("p", { cls: "flash-sync-muted", text: "Collaboration is off. Turn it on in flash-sync › Collaboration to see who is working with you." });
       const open = root.createEl("button", { text: "Open Collaboration settings", attr: { type: "button" } });
       open.addEventListener("click", () => this.source.openSettings());
+      this.renderQueue(root);
       return;
     }
     const list = root.createEl("ul", { cls: "flash-sync-collaborators-list", attr: { "aria-label": "People in the shared folder" } });
@@ -57,6 +68,26 @@ export class CollaboratorsView extends ItemView {
         const link = text.createEl("a", { cls: "flash-sync-collaborator-note", text: note, attr: { href: "#", title: member.path ?? "" } });
         link.addEventListener("click", (event) => { event.preventDefault(); this.source.openNote(member.path!); });
       } else text.createDiv({ cls: "flash-sync-collaborator-note is-idle", text: "No shared note open" });
+    }
+    this.renderQueue(root);
+  }
+
+  /** Waiting and stuck notes per vault, so a note that cannot upload is visible without opening settings. */
+  private renderQueue(root: HTMLElement): void {
+    const sections = (this.source.queue?.() ?? []).filter((section) => section.pending > 0);
+    if (!sections.length) return;
+    root.createDiv({ cls: "flash-sync-collaborators-title flash-sync-queue-title", text: "Upload queue" });
+    for (const section of sections) {
+      const box = root.createDiv({ cls: "flash-sync-queue-section" });
+      const head = box.createDiv({ cls: "flash-sync-collaborators-head" });
+      head.createSpan({ text: section.label });
+      const waiting = section.pending - section.stuck.length;
+      head.createSpan({ cls: "flash-sync-collaborators-state", text: `${waiting} waiting` });
+      if (!section.stuck.length) continue;
+      box.createDiv({ cls: "flash-sync-queue-attention", text: `${section.stuck.length} ${section.stuck.length === 1 ? "needs" : "need"} attention` });
+      const list = box.createEl("ul", { cls: "flash-sync-collaborators-list" });
+      for (const path of section.stuck.slice(0, 10)) list.createEl("li", { cls: "flash-sync-queue-path", text: path, attr: { title: path } });
+      if (section.stuck.length > 10) list.createEl("li", { cls: "flash-sync-queue-path", text: `and ${section.stuck.length - 10} more` });
     }
   }
 }

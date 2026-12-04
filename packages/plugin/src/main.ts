@@ -444,7 +444,12 @@ export default class EasySyncPlugin extends Plugin implements SettingsHost {
         if (folder) void this.app.workspace.openLinkText(`${folder}/${path}`, "", false);
       },
       openSettings: () => { this.openStatusOverview(); void this.settingsTab?.openSection("collaboration"); },
+      queue: () => [
+        { label: "Your vault", pending: this.status.pending, stuck: this.status.stuckPaths },
+        ...(this.config.collaboration.enabled && this.shared ? [{ label: "Shared folder", pending: this.shared.status.pending, stuck: this.shared.status.stuckPaths }] : []),
+      ],
     }));
+    this.register(this.status.subscribe(() => this.refreshCollaborators()));
     this.addCommand({ id: "show-collaborators", name: "Show collaborators", callback: () => { void this.showCollaborators(); } });
     const syncActive = (): void => {
       const file = this.app.workspace.getActiveFile();
