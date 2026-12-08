@@ -4,7 +4,7 @@ import type { PluginLogger } from "../diagnostics.js";
 import type { LocalStore } from "../local-store.js";
 import { LivePresence, type PresenceUser } from "./awareness.js";
 import { LiveDoc } from "./live-doc.js";
-import { liveSubjects, type LivePort } from "./live-transport.js";
+import { liveKeys, liveSubjects, type LivePort } from "./live-transport.js";
 import type { OfflineVersions } from "./offline-conflict.js";
 
 export interface LiveCollaborationOptions {
@@ -19,6 +19,8 @@ export interface LiveCollaborationOptions {
   logger?: PluginLogger;
   batchMs?: number;
   idleMs?: number;
+  /** Every synced text note is live-capable, not only notes already edited live. */
+  documentFirst?: boolean;
   /** Offline typing in `path` overlapped others' changes; the note now shows the server's text. */
   onOfflineConflict?(path: string, versions: OfflineVersions): void | Promise<void>;
 }
@@ -127,11 +129,21 @@ export class LiveCollaboration {
     const entry = await this.options.store.getFileByPath(path);
     if (!entry || entry.deleted || entry.kind === "blob" || (entry.state !== "synced" && !options.force)) return false;
     if (!this.sessions.has(entry.fileId) && !options.force) {
-      let head: Awaited<ReturnType<typeof this.options.kv.get>> | undefined;
-      try { head = await this.options.kv.get(`f.${entry.fileId}`); } catch { head = undefined; }
+      // A checkpoint is a doc cache that was fully published once; with it the three-way merge needs no live head.
+      const checkpoint = await this.options.store.getLiveDoc(entry.fileId);
+      const hasCheckpoint = Boolean(checkpoint?.base && checkpoint.synced);
       let live = false;
-      try { live = Boolean(head && decodeRecord(head.value).origin.live === true); } catch { /* Not a live record. */ }
-      if (!live) { this.options.logger?.debug("live.adopt", { fileId: entry.fileId, result: "not-live" }); return false; }
+      if (!hasCheckpoint) {
+        let head: Awaited<ReturnType<typeof this.options.kv.get>> | undefined;
+        try { head = await this.options.kv.get(`f.${entry.fileId}`); } catch { head = undefined; }
+        try { live = Boolean(head && decodeRecord(head.value).origin.live === true); } catch { /* Not a live record. */ }
+      }
+      if (!hasCheckpoint && !live) {
+        if (!this.options.documentFirst) { this.options.logger?.debug("live.adopt", { fileId: entry.fileId, result: "not-live" }); return false; }
+        // Without a checkpoint the doc is seeded from the file text, which is only safe while the server can be asked first.
+        try { await this.options.port.keys(liveKeys.prefix(entry.fileId)); }
+        catch { this.options.logger?.debug("live.adopt", { fileId: entry.fileId, result: "offline" }); return false; }
+      }
     }
     let handle: LiveHandle | undefined;
     try {

@@ -7,7 +7,7 @@ Here, `publishOne` CAS-publishes whole `f.` records and `resolveMarkdown` (diff3
 ## Decisions
 
 1. **Stages are independent releases**, each behind the existing shared-folder setting and ordered by risk. Rejected: one switch-over release; a failure would block all collaboration.
-2. **Checkpoint per note** in IndexedDB `checkpoints` (`fileId`, Yjs `state`, `markdown`, `hash`), generalizing `LiveDocRecord.base`. Written only after the file and the doc agree. Rejected: keeping `baseContent` in each outbox operation; it is one stale string per edit and loses the Yjs identity needed for a true merge.
+2. **Checkpoint per note** is the existing `live-docs` record (`state`, `base`, `synced`); no new store. A note with `base` and `synced` is live-capable. Written only after the file and the doc agree. Rejected: keeping `baseContent` in each outbox operation; it is one stale string per edit and loses the Yjs identity needed for a true merge.
 3. **File edit = three-way merge into Yjs** from the checkpoint (base), the current doc (ours) and the file (theirs), applied as a doc update and persisted in `live-outbox` before it counts as pending. Rejected: diff3 between file versions on a revision mismatch (current behavior).
 4. **Guard, not overwrite**: writing a note from the doc is skipped while the file differs from the checkpoint; the doc text is written as `<name>.candidate-<member>.md` only if the merge fails verification. Reuses `applyGuards`. Rejected: last write wins.
 5. **Source of truth by note, not by session**: text `.md` in the shared folder are live-capable from first sync. No old clients exist, so `f.<fileId>` for these notes keeps only metadata (path, tombstone, `fileId`, hash) and the text lives in `y.*`; path ownership, rename and delete stay as they are. Rejected: dropping `f.` records, which carry path and delete ordering.
@@ -23,6 +23,6 @@ Here, `publishOne` CAS-publishes whole `f.` records and `resolveMarkdown` (diff3
 
 ## Migration
 
-IndexedDB gains a store (version bump, no data loss). Checkpoints are built lazily from `LiveDocRecord.base` or the first successful merge. Stage 3 is enabled per vault by a setting default-off until accepted.
+No schema change: checkpoints are the existing `live-docs` records, built when a note is opened live or adopted. Stage 3 is enabled by the `documentSync` setting, default off until accepted.
 
 Affected: conflict review, queue counters, reconcile on reconnect, file writes (`applyGuards`), IndexedDB. Unchanged: cursors, blobs/S3, personal vault, server, `fos`. Check: sync-scope exclusions, manual-edit resolution for Yjs-first notes.

@@ -17,6 +17,6 @@ Non-goals: personal vault, blobs, a server-side merger or API, client clocks, re
 
 ## Impact
 
-- Plugin: `markdown-sync.ts`, `local-store.ts` (new `checkpoints` store, version bump), `live/live-collaboration.ts`, `live/live-doc.ts`, `live/live-transport.ts`, `shared-folder.ts`, `settings/*`.
+- Plugin: `markdown-sync.ts`, `local-store.ts` (unchanged), `live/live-collaboration.ts`, `live/live-doc.ts`, `live/live-transport.ts`, `shared-folder.ts`, `settings/*`.
 - Specs: `live-collaborative-editing`, `local-durable-state` (ADDED).
 - Related: PR #37 `refresh-stale-conflict` is complementary, not replaced.

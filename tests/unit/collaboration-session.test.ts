@@ -10,7 +10,7 @@ import { indexedDBDouble, NatsKvDouble, VaultDouble } from "../doubles/index.js"
 const enc = (value: string) => new TextEncoder().encode(value);
 const settings = (patch: Partial<CollaborationSettings> = {}): CollaborationSettings => ({
   enabled: true, folder: "Team", vaultId: "team", server: "wss://sync.example.test", username: "fos-vault-team@anna",
-  passwordSecretKey: "flash-sync-shared-1", displayName: "", color: "", s3Endpoint: "https://s3.team.test", s3Bucket: "team", s3Region: "eu-west-1", s3AccessKeyId: "AKIA",
+  passwordSecretKey: "flash-sync-shared-1", displayName: "", color: "", s3Endpoint: "https://s3.team.test", s3Bucket: "team", s3Region: "eu-west-1", s3AccessKeyId: "AKIA", documentSync: false,
   s3SecretKeySecretKey: "flash-sync-shared-s3-1", ...patch,
 });
 const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -183,5 +183,11 @@ describe("shared folder session", () => {
     expect(denied.connectFn).toHaveBeenCalledTimes(1);
     expect(denied.shared.status.connectionState).toBe("AUTH_ERROR");
     await denied.shared.stop();
+  });
+
+  it("keeps document-first merging off unless it was saved as true", () => {
+    expect(sanitizeCollaboration(undefined).documentSync).toBe(false);
+    expect(sanitizeCollaboration({ documentSync: "yes" }).documentSync).toBe(false);
+    expect(sanitizeCollaboration({ documentSync: true }).documentSync).toBe(true);
   });
 });

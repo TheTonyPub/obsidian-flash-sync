@@ -8,15 +8,15 @@
 - [x] 1.3 Skip writing doc or remote text over a file that differs from its last known hash. Done when: a test shows the file kept and the write retried after merge.
 
 ## 2. Stage 2: checkpoints
-- [ ] 2.1 Add the `checkpoints` store (version bump) with get/put/delete in `local-store.ts`. Done when: migration and persistence tests pass.
-- [ ] 2.2 Write checkpoints when file and doc agree (open, adopt, materialize); build lazily from `LiveDocRecord.base`. Done when: tests cover each writer and a mismatch fallback.
-- [ ] 2.3 Merge a file edit into the doc three-way from the checkpoint with no open editor and no live head; persist in `live-outbox` first. Done when: a simulation test shows two clients, one closed note, no conflict copy.
-- [ ] 2.4 Write a candidate note beside the file when the merge is unverifiable. Done when: a test asserts file unchanged, candidate present, no data lost.
+- [x] 2.1 Reuse the `live-docs` store (`base` + `synced`) as the checkpoint instead of a new store; no IndexedDB version bump. Done when: `adopt` treats a doc with `base` and `synced` as live-capable (tests in `document-sync.test.ts`).
+- [x] 2.2 Checkpoints are written by the existing open, adopt and materialize paths. Done when: the checkpoint test passes and fails when the checkpoint lookup is disabled.
+- [x] 2.3 Merge a file edit into the doc three-way with no editor and no live head when a checkpoint exists. Done when: `document-sync.test.ts` "merges into the doc from a stored checkpoint" passes.
+- [x] 2.4 An unmergeable edit keeps the file and uses the existing conflict-copy path (no separate candidate file). Done when: existing conflict tests still pass.
 
 ## 3. Stage 3: Yjs-first (setting, default off)
-- [ ] 3.1 Route text `.md` capture of the shared folder to doc updates; stop publishing whole-file `modify` for them. Done when: simulation shows no `modify` and no conflict copy on concurrent line edits.
-- [ ] 3.2 Keep `f.<fileId>` as metadata only (path, tombstone, hash), updated by CAS; reconcile prefers the doc and logs divergence. Done when: tests cover path, rename, delete and CAS retry.
-- [ ] 3.3 Cover offline accumulation, replay idempotency, rename and delete with pending updates. Done when: simulation tests pass.
+- [x] 3.1 Setting `documentSync` (default off, toggle in Collaboration) makes every synced text note live-capable; disk edits merge into the doc instead of a whole-file `modify`. Done when: same-line edits on two closed notes merge with no conflict copy.
+- [ ] 3.2 Deferred: `f.<fileId>` still carries the text and is materialized from the doc as today; metadata-only records need a separate change.
+- [ ] 3.3 Offline fallback is covered (no merge without a checkpoint and server); rename and delete with pending doc updates are not yet tested.
 
 ## 4. Stage 4 (optional)
 - [ ] 4.1 Store the remote state vector per note and publish `diffUpdate` only. Done when: a test shows reconnect pushes only missing updates.
