@@ -86,6 +86,8 @@ describe("shared folder session", () => {
     expect(listed.map((item) => [item.originalPath, item.copyPath])).toEqual([["Team/plan.md", "Team/plan.conflict-anna.md"]]);
     expect(await shared.ownsConflict("op-1")).toBe(true);
     expect(await shared.ownsConflict("other")).toBe(false);
+    await shared.refreshConflict("op-1");
+    expect((await stores[0]!.conflictHistory()).some((entry) => entry.event === "refreshed")).toBe(true);
     await shared.markResolved("op-1");
     expect(await shared.conflicts()).toEqual([]);
     expect((await shared.conflictHistory()).some((entry) => entry.outcome === "manual-match")).toBe(true);

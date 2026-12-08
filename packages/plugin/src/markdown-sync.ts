@@ -333,6 +333,30 @@ export class MarkdownSyncEngine {
     };
   }
 
+  /**
+   * Rebinds a conflict whose server record moved on to the current server version. Only the
+   * detection fields change: notes, the outbox and the server are untouched, and the resolution
+   * actions keep their staleness checks against the refreshed values.
+   */
+  async refreshConflict(operationId: string): Promise<void> {
+    const record = await this.requireConflict(operationId);
+    const head = await this.options.kv.get(`f.${record.originalFileId}`);
+    if (!head) throw new Error("Conflict remote record is missing");
+    const remote = decodeRecord(head.value);
+    const canonical = await this.options.vault.read(record.canonicalPath ?? record.originalPath);
+    const copy = await this.options.vault.read(record.copyPath);
+    const localHash = canonical ? sha256Hex(canonical) : undefined;
+    const copyHash = copy ? sha256Hex(copy) : undefined;
+    await this.options.store.updateConflict(operationId, {
+      remoteRevision: head.revision, detectionRemoteHash: remote.contentHash, detectionRemoteDeleted: remote.deleted,
+      remotePath: remote.path, kind: remote.kind, detectionLocalHash: localHash,
+      // Equal hashes would read as "the note holds the server text"; the note was just measured instead.
+      detectionCopyHash: copyHash !== undefined && copyHash === localHash ? undefined : copyHash,
+    });
+    await this.options.store.appendConflictHistory({ operationId, event: "refreshed" });
+    await this.refreshConflicts();
+  }
+
   async keepRemote(operationId: string): Promise<void> {
     const { record, remote, head, canonical } = await this.validatedAction(operationId);
     const remoteBytes = await this.loadRecordBytes(remote);
