@@ -101,4 +101,21 @@ describe("live editor binding", () => {
     const text = EditorState.create({ doc: "a  b\n" });
     expect(minimalChanges(text.update({ changes: { from: 0, to: 5, insert: "a b\n" } }))?.empty).toBeFalsy();
   });
+
+  it("applies remote edits exactly, even when they only reformat a table row", () => {
+    const table = "| a | b |\n|---|---|\n| x | y |\n";
+    const view = new HeadlessView(table);
+    const live = handle(table);
+    const binding = LiveEditorBinding.bind(view, live, table);
+    const ytext = live.doc.text;
+    // Headless views run no plugins, so mimic y-codemirror: it dispatches from inside the Y.Text observer.
+    ytext.observe((_event, tr) => {
+      if (tr.origin === "remote") view.dispatch({ changes: { from: 10, to: 15, insert: "| --- |" } });
+    });
+    // A remote replace (delete plus insert at one spot) that only changes spacing must not be filtered away.
+    live.doc.doc.transact(() => { ytext.delete(10, 5); ytext.insert(10, "| --- |"); }, "remote");
+    expect(view.text).toBe(ytext.toString());
+    expect(view.text).toContain("| --- |");
+    binding.unbind();
+  });
 });

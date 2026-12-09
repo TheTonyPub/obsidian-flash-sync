@@ -90,6 +90,8 @@ export interface BindableView {
 export class LiveEditorBinding {
   private readonly undoManager: Y.UndoManager;
   private bound = true;
+  /** Removes the Yjs observers installed by `bind`. */
+  detach: () => void = () => {};
 
   private constructor(readonly view: BindableView, readonly handle: LiveHandle) {
     this.undoManager = new Y.UndoManager(handle.doc.text);
@@ -107,12 +109,20 @@ export class LiveEditorBinding {
       if (shared === startText) applyTextChange(handle.doc.text, local);
       else view.dispatch({ changes: textEdits(local, shared), annotations: Transaction.addToHistory.of(false) });
     }
+    // y-codemirror dispatches remote and undo edits from inside a Y.Text observer, after Yjs has already
+    // cleared `doc._transaction`. Registered before yCollab, this observer runs first and marks those dispatches.
+    let inObserver = false;
+    const markObserver = (): void => { inObserver = true; };
+    const clearObserver = (): void => { inObserver = false; };
+    handle.doc.text.observe(markObserver);
+    handle.doc.doc.on("afterTransaction", clearObserver);
+    binding.detach = () => { handle.doc.text.unobserve(markObserver); handle.doc.doc.off("afterTransaction", clearObserver); };
     view.dispatch({ effects: liveCompartment.reconfigure([
       yCollab(handle.doc.text, handle.presence.awareness, { undoManager: binding.undoManager }),
       tableCursors(handle),
       EditorState.transactionFilter.of((transaction) => {
         // Edits Yjs itself dispatches (remote updates, undo) happen inside a Yjs transaction and must stay untouched.
-        const fromYjs = (handle.doc.doc as unknown as { _transaction?: unknown })._transaction != null;
+        const fromYjs = inObserver || (handle.doc.doc as unknown as { _transaction?: unknown })._transaction != null;
         const stats: RewriteStats = { replaced: 0, kept: 0, formattingDropped: 0 };
         const changes = minimalChanges(transaction, fromYjs, stats);
         if (!changes) return transaction;
@@ -135,6 +145,7 @@ export class LiveEditorBinding {
   unbind(): void {
     if (!this.bound) return;
     this.bound = false;
+    this.detach();
     try { this.view.dispatch({ effects: liveCompartment.reconfigure([]) }); }
     catch { /* The view may already be destroyed. */ }
     this.undoManager.destroy();
