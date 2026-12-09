@@ -1,4 +1,4 @@
-import { ChangeSet, Compartment, EditorState, Transaction, type Extension, type TransactionSpec } from "@codemirror/state";
+import { type Annotation, ChangeSet, Compartment, EditorState, Transaction, type Extension, type TransactionSpec } from "@codemirror/state";
 import { yCollab } from "y-codemirror.next";
 import * as Y from "yjs";
 import type { LiveHandle } from "./live-collaboration.js";
@@ -77,6 +77,12 @@ export function minimalChanges(transaction: Transaction, fromYjs = false, stats?
   return touched ? ChangeSet.of(edits, before.length) : undefined;
 }
 
+/** All annotations of a transaction; CodeMirror keeps them in an internal field with no public accessor. */
+export function annotationsOf(transaction: Transaction): readonly Annotation<unknown>[] {
+  const all = (transaction as unknown as { annotations?: readonly Annotation<unknown>[] }).annotations;
+  return Array.isArray(all) ? all.filter((annotation) => annotation.type !== Transaction.time) : [];
+}
+
 /** The part of a CodeMirror `EditorView` the binding uses, so it can be tested without a DOM. */
 export interface BindableView {
   readonly state: EditorState;
@@ -128,9 +134,10 @@ export class LiveEditorBinding {
         if (!changes) return transaction;
         logger?.debug("live.editor_rewrite", { fileId: handle.doc.fileId, replaced: stats.replaced, kept: stats.kept,
           formattingDropped: stats.formattingDropped, userEvent: transaction.annotation(Transaction.userEvent) ?? "none" });
-        const user = transaction.annotation(Transaction.userEvent);
+        // Keep every annotation: Obsidian's table widget marks its own edits, and without that mark it
+        // rebuilds the table, which drops the cell's focus (and closes the keyboard on a phone).
         return [{ changes, selection: transaction.selection, effects: transaction.effects, scrollIntoView: transaction.scrollIntoView,
-          annotations: user ? Transaction.userEvent.of(user) : undefined, sequential: false }];
+          annotations: annotationsOf(transaction), sequential: false }];
       }),
       EditorState.transactionExtender.of((transaction) =>
         transaction.docChanged && handle.doc.applyingRemote ? { annotations: Transaction.addToHistory.of(false) } : null),
