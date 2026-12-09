@@ -94,7 +94,24 @@ export class MarkdownSyncEngine {
   private readonly renameGuards = new Set<string>();
   private readonly deleteGuards = new Set<string>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly applyGuards = new Map<string, string>();
+  /**
+   * Hashes of files this engine is about to write itself. Arming a guard also drops a debounced
+   * capture of that path and bumps its write epoch: text captured earlier predates the write and
+   * would republish a stale version over it.
+   */
+  private readonly applyGuards = new class extends Map<string, string> {
+    readonly epochs = new Map<string, number>();
+    constructor(private readonly timers: Map<string, ReturnType<typeof setTimeout>>) { super(); }
+    override set(path: string, hash: string): this {
+      const key = normalizePath(path);
+      this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1);
+      for (const candidate of new Set([path, key])) {
+        const timer = this.timers.get(candidate);
+        if (timer) { clearTimeout(timer); this.timers.delete(candidate); }
+      }
+      return super.set(path, hash);
+    }
+  }(this.timers);
   private captureChain: Promise<void> = Promise.resolve();
   private replayChain: Promise<void> = Promise.resolve();
   private liveChain: Promise<void> = Promise.resolve();
@@ -227,7 +244,11 @@ export class MarkdownSyncEngine {
   async capture(path: string, content: string): Promise<void> {
     if (!this.inScope(path) || this.isLive(path)) return;
     if (await this.isLocalOnlyArtifactPath(path)) return;
-    const next = this.captureChain.catch(() => {}).then(() => this.captureOne(path, new TextEncoder().encode(content), content));
+    const epoch = this.applyGuards.epochs.get(normalizePath(path));
+    const next = this.captureChain.catch(() => {}).then(() => {
+      if (this.applyGuards.epochs.get(normalizePath(path)) !== epoch) return; // The engine rewrote the file meanwhile.
+      return this.captureOne(path, new TextEncoder().encode(content), content);
+    });
     this.captureChain = next;
     await next;
   }
@@ -236,7 +257,11 @@ export class MarkdownSyncEngine {
     if (!this.inScope(path)) return;
     if (await this.isLocalOnlyArtifactPath(path)) return;
     const content = path.endsWith(".md") ? new TextDecoder().decode(bytes) : undefined;
-    const next = this.captureChain.catch(() => {}).then(() => this.captureOne(path, bytes, content));
+    const epoch = this.applyGuards.epochs.get(normalizePath(path));
+    const next = this.captureChain.catch(() => {}).then(() => {
+      if (this.applyGuards.epochs.get(normalizePath(path)) !== epoch) return; // The engine rewrote the file meanwhile.
+      return this.captureOne(path, bytes, content);
+    });
     this.captureChain = next;
     await next;
   }
