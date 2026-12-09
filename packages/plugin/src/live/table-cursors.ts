@@ -1,4 +1,5 @@
 import type { Extension, Text } from "@codemirror/state";
+import { Platform } from "obsidian";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import * as Y from "yjs";
 import type { LiveHandle } from "./live-collaboration.js";
@@ -74,7 +75,8 @@ export function tableCursors(handle: LiveHandle, logger?: PluginLogger): Extensi
     constructor(private readonly view: EditorView) { this.schedule(); }
 
     update(update: ViewUpdate): void {
-      if (update.docChanged && handle.doc.applyingRemote) this.rememberFocus(update.view);
+      // Desktop Obsidian keeps cell focus itself, and restoring it there fights Obsidian and loses the caret.
+      if (Platform.isMobile && update.docChanged && handle.doc.applyingRemote) this.rememberFocus(update.view);
       if (update.docChanged && !update.view.hasFocus && !handle.doc.applyingRemote) this.reportLocal(update);
       this.schedule();
     }
