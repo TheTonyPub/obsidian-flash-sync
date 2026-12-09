@@ -2,6 +2,7 @@ import type { Extension, Text } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import * as Y from "yjs";
 import type { LiveHandle } from "./live-collaboration.js";
+import type { PluginLogger } from "../diagnostics.js";
 
 /** A position inside a Markdown table: the table's first line and the rendered row and column. */
 export interface TableCell {
@@ -65,18 +66,78 @@ const MARK = "flash-sync-remote-cell";
  * CodeMirror decorations cannot appear inside them. This plugin marks the cell a remote
  * member is in, and reports this member's position while typing in a cell.
  */
-export function tableCursors(handle: LiveHandle): Extension {
+export function tableCursors(handle: LiveHandle, logger?: PluginLogger): Extension {
   return ViewPlugin.fromClass(class {
     private marked: HTMLElement[] = [];
+    private focused?: { line: number; row: number; column: number; offset: number };
 
     constructor(private readonly view: EditorView) { this.schedule(); }
 
     update(update: ViewUpdate): void {
+      if (update.docChanged && handle.doc.applyingRemote) this.rememberFocus(update.view);
       if (update.docChanged && !update.view.hasFocus && !handle.doc.applyingRemote) this.reportLocal(update);
       this.schedule();
     }
 
     destroy(): void { this.clear(); }
+
+    /**
+     * Plugins update before the DOM does. When a remote edit lands while a table cell has focus,
+     * Obsidian may rebuild the table widget, which drops that focus and on a phone closes the
+     * keyboard. Remember the cell now so `restoreFocus` can put the caret back once the DOM settled.
+     */
+    private rememberFocus(view: EditorView): void {
+      try {
+        const active = view.contentDOM.ownerDocument.activeElement as HTMLElement | null;
+        const cell = active?.closest?.("td, th") as HTMLElement | null;
+        const table = cell?.closest(".cm-table-widget") as HTMLElement | null;
+        if (!active || !cell || !table || !view.contentDOM.contains(cell)) return;
+        const row = cell.parentElement;
+        const selection = view.contentDOM.ownerDocument.getSelection();
+        let offset = 0;
+        if (selection?.rangeCount && cell.contains(selection.anchorNode)) {
+          const range = view.contentDOM.ownerDocument.createRange();
+          range.selectNodeContents(cell);
+          range.setEnd(selection.anchorNode!, selection.anchorOffset);
+          offset = range.toString().length;
+        }
+        this.focused = {
+          line: view.state.doc.lineAt(view.posAtDOM(table)).number,
+          row: row ? Array.from(row.parentElement?.children ?? []).indexOf(row) : 0,
+          column: row ? Array.from(row.children).indexOf(cell) : 0, offset,
+        };
+        requestAnimationFrame(() => this.restoreFocus(view));
+      } catch { /* Detached or unusual widget DOM: nothing to restore. */ }
+    }
+
+    private restoreFocus(view: EditorView): void {
+      const wanted = this.focused;
+      this.focused = undefined;
+      if (!wanted) return;
+      try {
+        const doc = view.contentDOM.ownerDocument;
+        const active = doc.activeElement as HTMLElement | null;
+        if (active?.closest?.("td, th") && view.contentDOM.contains(active)) return;
+        const table = Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-table-widget")).find((element) => {
+          try { return Math.abs(view.state.doc.lineAt(view.posAtDOM(element)).number - wanted.line) <= 1; } catch { return false; }
+        });
+        const cell = table?.querySelectorAll("tr")[wanted.row]?.children[wanted.column] as HTMLElement | undefined;
+        if (!cell) { logger?.debug("live.table_focus_lost", { restored: false }); return; }
+        const target = (cell.querySelector<HTMLElement>("[contenteditable='true'], textarea, input") ?? cell);
+        target.focus({ preventScroll: true });
+        const range = doc.createRange();
+        const walker = doc.createTreeWalker(target, 4);
+        let left = wanted.offset;
+        let node = walker.nextNode();
+        while (node && left > (node.textContent?.length ?? 0)) { left -= node.textContent?.length ?? 0; node = walker.nextNode(); }
+        if (node) range.setStart(node, left); else range.selectNodeContents(target);
+        range.collapse(true);
+        const selection = doc.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        logger?.debug("live.table_focus_lost", { restored: true });
+      } catch (error) { logger?.debug("live.table_focus_restore_failed", { reason: String(error) }); }
+    }
 
     /** Typing in a table cell editor leaves the main editor unfocused; report where the text changed. */
     private reportLocal(update: ViewUpdate): void {

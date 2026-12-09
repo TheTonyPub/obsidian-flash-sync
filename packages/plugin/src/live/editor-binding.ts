@@ -119,7 +119,7 @@ export class LiveEditorBinding {
     binding.detach = () => { handle.doc.text.unobserve(markObserver); handle.doc.doc.off("afterTransaction", clearObserver); };
     view.dispatch({ effects: liveCompartment.reconfigure([
       yCollab(handle.doc.text, handle.presence.awareness, { undoManager: binding.undoManager }),
-      tableCursors(handle),
+      tableCursors(handle, logger),
       EditorState.transactionFilter.of((transaction) => {
         // Edits Yjs itself dispatches (remote updates, undo) happen inside a Yjs transaction and must stay untouched.
         const fromYjs = inObserver || (handle.doc.doc as unknown as { _transaction?: unknown })._transaction != null;
