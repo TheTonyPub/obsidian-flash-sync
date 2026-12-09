@@ -64,4 +64,25 @@ describe("collaborators view", () => {
     root.all().find((el) => el.tag === "button")!.handlers.get("click")!({});
     expect(openSettings).toHaveBeenCalled();
   });
+
+  it("lists notes that need attention in the upload queue section, also when collaboration is off", () => {
+    const source: CollaboratorsSource = {
+      members: () => [], state: () => ({ enabled: false, label: "Off" }), openNote: () => {}, openSettings: () => {},
+      queue: () => [{ label: "Your vault", pending: 5, stuck: ["Plans/a.md", "b.md"] }],
+    };
+    const text = render(source).textContent;
+    expect(text).toContain("Upload queue");
+    expect(text).toContain("Your vault");
+    expect(text).toContain("3 waiting");
+    expect(text).toContain("Plans/a.md");
+    expect(text).toContain("2 need attention");
+  });
+
+  it("omits the upload queue section when nothing is queued", () => {
+    const source: CollaboratorsSource = {
+      members: () => [], state: () => ({ enabled: false, label: "Off" }), openNote: () => {}, openSettings: () => {},
+      queue: () => [{ label: "Your vault", pending: 0, stuck: [] }],
+    };
+    expect(render(source).textContent).not.toContain("Upload queue");
+  });
 });

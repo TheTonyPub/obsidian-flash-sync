@@ -61,6 +61,9 @@ export class CollaborationSection {
     new Setting(card).setName("Collaborate in a folder")
       .setDesc("Turning this off stops sharing. Files stay where they are on this device and on the server.")
       .addToggle((toggle) => toggle.setValue(Boolean(value("enabled"))).onChange((enabled) => { this.draft.enabled = enabled; }));
+    new Setting(card).setName("Merge edits to closed notes")
+      .setDesc("When on, an edit made outside the editor merges into the shared note like typing, so edits to the same line from different people are kept. Off by default.")
+      .addToggle((toggle) => toggle.setValue(Boolean(value("documentSync"))).onChange((documentSync) => { this.draft.documentSync = documentSync; }));
     this.text(card, "folder", "Folder", String(value("folder") ?? ""), "Team");
     this.text(card, "vaultId", "Shared vault ID", String(value("vaultId") ?? ""));
     this.text(card, "server", "Server address", String(value("server") ?? ""), "wss://sync.example.com");

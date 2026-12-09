@@ -17,11 +17,13 @@ export interface CollaborationSettings {
   s3Region: string;
   s3AccessKeyId: string;
   s3SecretKeySecretKey: string;
+  /** Closed notes of the shared folder merge disk edits into their Yjs doc instead of publishing whole files. */
+  documentSync: boolean;
 }
 
 export const DEFAULT_COLLABORATION: CollaborationSettings = {
   enabled: false, folder: "", vaultId: "", server: "", username: "", passwordSecretKey: "", displayName: "", color: "",
-  s3Endpoint: "", s3Bucket: "", s3Region: "", s3AccessKeyId: "", s3SecretKeySecretKey: "",
+  s3Endpoint: "", s3Bucket: "", s3Region: "", s3AccessKeyId: "", s3SecretKeySecretKey: "", documentSync: false,
 };
 
 /** Cursor colors that read on light and dark themes and stay distinct from each other. */
@@ -58,6 +60,7 @@ export function sanitizeCollaboration(value: unknown): CollaborationSettings {
     color: colorPattern.test(color) ? color.toLowerCase() : "",
     s3Endpoint: text("s3Endpoint"), s3Bucket: text("s3Bucket"), s3Region: text("s3Region"), s3AccessKeyId: text("s3AccessKeyId"),
     s3SecretKeySecretKey: text("s3SecretKeySecretKey"),
+    documentSync: input.documentSync === true,
   };
 }
 

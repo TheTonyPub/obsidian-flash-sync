@@ -72,6 +72,9 @@ export class SyncStatus {
   pending = 0;
   /** Queued changes held because their path is outside the sync scope. */
   held = 0;
+  /** Notes among `pending` that keep failing or wait behind a conflict; they never delay other notes. */
+  stuck = 0;
+  stuckPaths: string[] = [];
   conflicts = 0;
   private readonly errorKeys = new Set<string>();
   get errors(): number { return this.errorKeys.size; }

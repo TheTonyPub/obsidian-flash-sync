@@ -61,6 +61,14 @@ export class ConflictReviewPending extends Error {
 /** How long such an edit waits before the next check; resolving the conflict replays it at once. */
 export const CONFLICT_REVIEW_RETRY_MS = 5 * 60_000;
 
+/** Failures after which a queued note is shown as needing attention instead of merely waiting. */
+export const STUCK_AFTER_RETRIES = 3;
+
+/** True for an operation that keeps failing or waits behind an unresolved conflict. */
+export function needsAttention(operation: OutboxOperation): boolean {
+  return operation.retryCount >= STUCK_AFTER_RETRIES || !!operation.lastError?.includes("Conflict requires refreshed review");
+}
+
 export function retryDelay(failures: number): number {
   return Math.min(60_000, 1_000 * 2 ** Math.min(failures, 6));
 }
@@ -138,6 +146,10 @@ export class MarkdownSyncEngine {
     const held = pending.filter((operation) => this.isHeld(operation)).length;
     this.options.status.pending = pending.length - held;
     this.options.status.held = held;
+    const stuck = new Map<string, string>();
+    for (const operation of pending) if (!this.isHeld(operation) && needsAttention(operation)) stuck.set(operation.fileId, operation.path);
+    this.options.status.stuck = stuck.size;
+    this.options.status.stuckPaths = [...stuck.values()];
     this.options.status.refresh();
   }
 

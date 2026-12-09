@@ -290,7 +290,7 @@ export class SharedFolderSession {
       const name = presenceName(settings) || deviceId;
       const live = port ? new LiveCollaboration({ vaultId: settings.vaultId, deviceId, member: this.member, port, kv, store,
         user: { name, color: settings.color || randomColor() }, inlineLimit: this.options.inlineLimit, logger: this.options.logger,
-        batchMs: this.options.live?.batchMs, idleMs: this.options.live?.idleMs,
+        batchMs: this.options.live?.batchMs, idleMs: this.options.live?.idleMs, documentFirst: settings.documentSync === true,
         onOfflineConflict: (path, versions) => this.options.onOfflineConflict?.(`${this.folder}/${path}`, versions) }) : undefined;
       this.live = live;
       if (port) {
