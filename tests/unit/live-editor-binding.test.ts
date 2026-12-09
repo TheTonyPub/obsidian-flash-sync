@@ -1,4 +1,4 @@
-import { EditorState, type TransactionSpec } from "@codemirror/state";
+import { Annotation, EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { LivePresence } from "../../packages/plugin/src/live/awareness.js";
@@ -116,6 +116,25 @@ describe("live editor binding", () => {
     live.doc.doc.transact(() => { ytext.delete(10, 5); ytext.insert(10, "| --- |"); }, "remote");
     expect(view.text).toBe(ytext.toString());
     expect(view.text).toContain("| --- |");
+    binding.unbind();
+  });
+
+  it("keeps the editor's own annotations when it narrows a table rewrite", () => {
+    const row = "| a | b |\n| - | - |\n| x | y |\n";
+    const typed = row.replace("x", "xz");
+    const widget = Annotation.define<string>();
+    const view = new HeadlessView(row);
+    const binding = LiveEditorBinding.bind(view, handle(row), row);
+    const spec = { changes: { from: 0, to: row.length, insert: typed }, annotations: [widget.of("table-cell"), Transaction.userEvent.of("input.type")] };
+    const result = view.state.update(spec);
+    // The filter did narrow the edit to the one typed character...
+    const edits: string[] = [];
+    result.changes.iterChanges((_a, _b, _c, _d, text) => edits.push(text.toString()));
+    expect(edits).toEqual(["z"]);
+    // ...and the widget's own mark and the user event survived.
+    expect(result.annotation(widget)).toBe("table-cell");
+    expect(result.annotation(Transaction.userEvent)).toBe("input.type");
+    expect(result.state.doc.toString()).toBe(typed);
     binding.unbind();
   });
 });
